@@ -19,7 +19,7 @@
   "AI_Workflow/00_Platform/06_Python_Workers/clip.py": "cc98b08f9c156ee14bf6c92cbf2f77d1c8668ac2",
   "AI_Workflow/00_Platform/06_Python_Workers/common.py": "cbba01f1533ef315a1ef090668f4e3d8cbb62a63",
   "AI_Workflow/00_Platform/06_Python_Workers/downloader.py": "18a9a862ab9e4217288de3d6d66b5d3d484bcc4d",
-  "AI_Workflow/00_Platform/06_Python_Workers/gitsync.py": "877a1efcb19b58b24b013a7f6b73afe9bf9154a5",
+  "AI_Workflow/00_Platform/06_Python_Workers/gitsync.py": "a376dca6381c884583ecca3451c9dabe73a6a8fb",
   "AI_Workflow/00_Platform/06_Python_Workers/integrations.py": "e555a1d57d4ac24971b7e138756668651b9abca8",
   "AI_Workflow/00_Platform/06_Python_Workers/keys.py": "58a4863979ebeb906672453883ed5fc3c603ac21",
   "AI_Workflow/00_Platform/06_Python_Workers/pipeline.py": "0adccf2daa09ca5121d00cab590def68c423ca6f",
@@ -27,7 +27,7 @@
   "AI_Workflow/00_Platform/06_Python_Workers/services.py": "c3022c73300939e34476ca3c79846157efddd753",
   "AI_Workflow/00_Platform/06_Python_Workers/studio.py": "2cf65225aa5d6f51ac0b80b8373755a70d0dcef5",
   "AI_Workflow/00_Platform/06_Python_Workers/test_downloader.py": "de40986b34f310099045bffc96653435b6218d05",
-  "AI_Workflow/00_Platform/06_Python_Workers/test_gitsync.py": "aee5f8cd746ee32620b78e434e251dfa85acb170",
+  "AI_Workflow/00_Platform/06_Python_Workers/test_gitsync.py": "4ca749f721916e798754ec9d0473082061bf7ebd",
   "AI_Workflow/00_Platform/06_Python_Workers/test_pipeline.py": "7513041326e3325a847ada83011193f6ab524d59",
   "AI_Workflow/00_Platform/06_Python_Workers/test_publisher.py": "b0b74fee0a54ab561e0ccdd896922f7962fa37dd",
   "AI_Workflow/00_Platform/07_System_Configuration/01_Initialize_Directories.ps1": "50e1c1013824b9fb4128e5838265dd6d8e4fc5b4",
@@ -102,8 +102,8 @@
   "AI_Workflow/05_Management/02_Task_Registry/run_schema.md": "95189fb94a3c287f8fb97ab2c87a60c5f48d3869",
   "AI_Workflow/05_Management/04_Quality_Standards/质量与验收标准.md": "fb5f768d604ca6230d61ecbe3f46db20aa4f0350",
   "AI_Workflow/05_Management/05_Permission_Policies/权限矩阵.md": "9c185058df848b04a7bbbe4df1203c19c25b195a",
-  "projects/05_C_Factor/README.md": "3f2148534a18b0254c9c1cf27ca8c2f2174e9a47",
-  "projects/05_C_Factor/records/R-20261220-225634.md": "eb0ac92dd13cc54c01ba06ebb213766037ffcaa6",
-  "README.md": "c035750ae094ed5b134f356585ea2db4874a8051"
+  "projects/05_C_Factor/README.md": "16ece5adc7b662216255b8a4f1c0225842889379",
+  "projects/05_C_Factor/records/R-20261220-225634.md": "46f2e99b727e0afa970ca9175d7a976924978af2",
+  "README.md": "97803fa5c57e5de259a30e6ed174dd9d58dbca0f"
  }
 }

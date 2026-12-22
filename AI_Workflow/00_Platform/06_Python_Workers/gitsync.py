@@ -8,6 +8,7 @@ Both places are public, so a file that looks like it holds a key stops the whole
 (history is never rewritten). A file that Phil edited or deleted on GitHub is left alone and reported.
 
     python gitsync.py run               # sync now
+    python gitsync.py follow <run_id>   # keep syncing until this run stops
     python gitsync.py preview <folder>  # write exactly what would be uploaded, send nothing
 """
 import sys, os, re, json, base64, hashlib, html, subprocess, time
@@ -15,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from datetime import datetime, timedelta
 from urllib.parse import quote
-from common import ROOT, LOGS, REGISTRY, append_usage, usage_summary, role_choice, registry, settings, projects, list_runs, expand, read_json, write_json, now, safe, file_lock, path_of, roles
+from common import ROOT, LOGS, REGISTRY, append_usage, usage_summary, role_choice, registry, settings, projects, list_runs, load_run, expand, read_json, write_json, now, safe, file_lock, path_of, roles
 import publisher, keys
 
 STATUS = LOGS / 'github_sync.json'
@@ -597,6 +598,19 @@ def run():
     return out
 
 
+def follow(run_id):
+    """For a run whose process started before this program knew about syncing: check every minute until that process ends."""
+    pid = lambda: (load_run(run_id).get('runner') or {}).get('pid') if load_run(run_id)['status'] == 'RUNNING' else None
+    with file_lock(EN / 'follow.lock', timeout=0.2):
+        first, more = pid(), True
+        while more:
+            more = first is not None and pid() == first
+            if ready() and (due() or not more):
+                sync()
+            if more:
+                time.sleep(60)
+
+
 def trigger():
     """Sync in a process of its own so nothing waits for GitHub."""
     if os.environ.get('AIWF_NOSPAWN') or os.environ.get('AIWF_NOSYNC') or not ready():
@@ -610,7 +624,7 @@ def trigger():
 def due(runs=None):
     last = read_json(STATUS, {}) or {}
     ago = lambda t: datetime.now().astimezone() - datetime.fromisoformat(t) if t else timedelta(days=99)
-    if ago(last.get('started')) < timedelta(minutes=30 if last.get('error') else 5):
+    if ago(last.get('started')) < timedelta(minutes=30 if last.get('error') else 1):
         return False
     if last.get('notes') and ago(last.get('started')) > timedelta(minutes=30):
         return True  # an English version is still missing
@@ -635,5 +649,7 @@ if __name__ == '__main__':
             print(name, len(files), 'files', round(sum(map(len, files.values())) / 1e6, 2), 'MB')
     elif sys.argv[1:] == ['run']:
         print(json.dumps(run(), ensure_ascii=False, indent=2))
+    elif sys.argv[1:2] == ['follow'] and len(sys.argv) == 3:
+        follow(sys.argv[2])
     else:
         raise SystemExit(__doc__)

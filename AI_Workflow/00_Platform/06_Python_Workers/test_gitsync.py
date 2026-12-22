@@ -309,6 +309,17 @@ class GitSyncTest(unittest.TestCase):
         self.git.fail = None
         self.assertIsNone(gitsync.sync()['error'])
 
+    def test_follow_ends_with_the_run(self):
+        with common.edit_run(self.run_['id']) as r:
+            r.update(status='RUNNING', runner=dict(pid=1, heartbeat=common.now()))
+
+        def stop(_):
+            with common.edit_run(self.run_['id']) as r:
+                r['status'] = 'PAUSED'
+        gitsync.time.sleep = stop
+        gitsync.follow(self.run_['id'])
+        self.assertIn('已暂停', self.page('zh'))
+
     def test_when_it_is_due(self):
         self.assertTrue(gitsync.due())
         gitsync.sync()
