@@ -8,6 +8,7 @@ from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import file_lock
 PLATFORM = Path(__file__).resolve().parents[1]
 LOCAL = Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'AI_Workflow'
 NODE = Path(r'C:\Program Files\nodejs\node.exe')
@@ -73,11 +74,21 @@ def _postgres(env):
     if pg.exists() and (db / 'PG_VERSION').is_file():
         if subprocess.run([str(pg), 'status', '-D', str(db)], env=env, capture_output=True, creationflags=NO_WINDOW).returncode:
             subprocess.run([str(pg), 'start', '-w', '-D', str(db), '-o', '-h 127.0.0.1 -p 54329', '-l', str(LOCAL / 'paperclip/postgres.log')],
-                           env=env, check=True, timeout=65, capture_output=True, creationflags=NO_WINDOW)
+                           env=env, check=True, timeout=65, creationflags=NO_WINDOW,  # no pipes: the database would inherit them and this call never return
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def run(app):
-    """Foreground runner (spawned detached by start()). Filters secrets out of the log."""
+    """Foreground runner (spawned detached by start()). One per app: a second one ends at once."""
+    try:
+        with file_lock(LOCAL / f'{app}.runner.lock', timeout=0.2):
+            _run(app)
+    except TimeoutError:
+        pass
+
+
+def _run(app):
+    """Filters secrets out of the log."""
     if healthy(app):
         return
     LOCAL.mkdir(parents=True, exist_ok=True)
@@ -100,6 +111,15 @@ def run(app):
 
 
 def start(wait=90, only=None):
+    """Two callers (the workbench and a run) may ask at the same moment: the second waits and finds everything running."""
+    try:
+        with file_lock(LOCAL / 'start.lock', timeout=wait + 15):
+            return _start(wait, only)
+    except TimeoutError:
+        return status()
+
+
+def _start(wait, only):
     for app in only or APPS:
         if healthy(app):
             continue
@@ -130,11 +150,22 @@ def _ours(pid):
     return str(PLATFORM).lower() in line.lower()
 
 
+def _processes(app):
+    """Runners and programs of one app that belong to this platform folder, also those that lost their port."""
+    q = 'Get-CimInstance Win32_Process -Filter "Name=\'python.exe\' or Name=\'node.exe\'" | ForEach-Object { "$($_.ProcessId)|$($_.CommandLine)" }'
+    out = subprocess.run(['powershell', '-NoProfile', '-Command', q], capture_output=True, text=True, errors='replace', creationflags=NO_WINDOW).stdout
+    marks = [f'{Path(__file__).resolve()} run {app}'.lower(), *{'paperclip': [f'{PLATFORM}\\01_Paperclip\\'.lower()], 'n8n': [f'{PLATFORM}\\02_n8n\\'.lower()]}.get(app, [])]
+    rows = [x.split('|', 1) for x in out.splitlines() if '|' in x]
+    return [pid for pid, line in rows if pid != str(os.getpid()) and any(m in line.lower().replace('/', '\\') for m in marks)]
+
+
 def stop(only=None):
     """Called when Phil presses stop/install in the workbench."""
     for app in only or APPS:
         pid = _listener(APPS[app][0])
         if pid and _ours(pid):
+            subprocess.run(['taskkill', '/T', '/F', '/PID', pid], capture_output=True, creationflags=NO_WINDOW)
+        for pid in _processes(app):
             subprocess.run(['taskkill', '/T', '/F', '/PID', pid], capture_output=True, creationflags=NO_WINDOW)
         for _ in range(20):
             if not _listener(APPS[app][0]):

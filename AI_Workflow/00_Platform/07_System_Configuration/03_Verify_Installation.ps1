@@ -13,7 +13,7 @@ try {
   $checks['roles']=$reg.roles.Count
   $checks['roleCards']=@(Get-ChildItem -Recurse -Filter '*.md' -Path '01_Research\00_Management\01_Agent_Roles','02_Software\00_Management\01_Agent_Roles','03_Education\00_Management\01_Agent_Roles','05_Management\01_Agent_Registry\roles').Count -eq $reg.roles.Count
   $ErrorActionPreference='Continue'
-  $runs=foreach($f in 'test_pipeline','test_publisher','test_downloader','test_gitsync'){ [pscustomobject]@{name=$f;p=(Start-Process $py "-I -B 00_Platform\06_Python_Workers\$f.py" -WindowStyle Hidden -PassThru)} }
+  $runs=foreach($f in 'test_pipeline','test_publisher','test_downloader','test_gitsync','test_services'){ [pscustomobject]@{name=$f;p=(Start-Process $py "-I -B 00_Platform\06_Python_Workers\$f.py" -WindowStyle Hidden -PassThru)} }
   foreach($r in $runs){ $null=$r.p.Handle; $r.p.WaitForExit(); $checks[$r.name]=($r.p.ExitCode -eq 0) }
   $ErrorActionPreference='Stop'
   $checks['desktop']=(Test-Path "$PSScriptRoot\Desktop\AI_Workflow.exe") -and (Get-Content "$PSScriptRoot\Desktop\ui-test.json" -Raw | ConvertFrom-Json).passed

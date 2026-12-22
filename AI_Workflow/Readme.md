@@ -76,6 +76,7 @@
 | 命令行查看运行 | `C:\ProgramData\miniconda3\python.exe -I -B 00_Platform\06_Python_Workers\pipeline.py status <运行编号>` |
 | 重新编译桌面程序 | `powershell -ExecutionPolicy Bypass -File 00_Platform\07_System_Configuration\Desktop\build.ps1` |
 | 测试数据下载（模拟网站） | `C:\ProgramData\miniconda3\python.exe -I -B 00_Platform\06_Python_Workers\test_downloader.py` |
+| 测试服务启动和停止（模拟服务） | `C:\ProgramData\miniconda3\python.exe -I -B 00_Platform\06_Python_Workers\test_services.py` |
 | 测试自动同步（模拟 GitHub） | `C:\ProgramData\miniconda3\python.exe -I -B 00_Platform\06_Python_Workers\test_gitsync.py` |
 | 立即同步到 GitHub 和网站 | `C:\ProgramData\miniconda3\python.exe -I -B 00_Platform\06_Python_Workers\gitsync.py run` |
 | 测试发布连接器（模拟服务器） | `C:\ProgramData\miniconda3\python.exe -I -B 00_Platform\06_Python_Workers\test_publisher.py` |

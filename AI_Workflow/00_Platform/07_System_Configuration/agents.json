@@ -1,6 +1,6 @@
 {
   "schema": "ai-workflow-agents/4",
-  "version": "4.8.0",
+  "version": "4.8.1",
   "date": "2026-12-22",
   "owner": "Phil",
   "principle": "Phil 只提出问题与产品目标（H1 方向确认）并验收最终成品、选择发布渠道（H2）。其余步骤由 AI 角色按流水线自主完成；每个角色的模型和交叉验证方式由 Phil 在工作台「角色团队」选择；未改动时使用默认分工，其中 Codex 完成的产物都由 Claude Code 复核。",

@@ -1,5 +1,5 @@
 # 由 configure.py 根据 00_Platform/07_System_Configuration/agents.json 生成，请勿手改。
-version: "4.8.0"
+version: "4.8.1"
 owner: "Phil"
 roles:
   - id: C00
