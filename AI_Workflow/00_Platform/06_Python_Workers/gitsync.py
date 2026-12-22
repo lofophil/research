@@ -1,0 +1,452 @@
+"""Mirror the research work to Phil's GitHub repository and to the OzAtlas website.
+
+Repository: platform programs, role settings and documents; per research project one merged description, its code, a few
+typical regional figures, and the run records with Phil's review opinions. Website: the project pages. Nothing else.
+
+Both places are public, so a file that looks like it holds a key stops the whole sync. Every sync is one normal commit
+(history is never rewritten). A file that Phil edited or deleted on GitHub is left alone and reported.
+
+    python gitsync.py run               # sync now
+    python gitsync.py preview <folder>  # write exactly what would be uploaded, send nothing
+"""
+import sys, os, re, json, base64, hashlib, html, subprocess
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from datetime import datetime, timedelta
+from urllib.parse import quote
+from common import ROOT, LOGS, registry, settings, projects, list_runs, expand, read_json, write_json, now, safe, file_lock, path_of, roles
+import publisher, keys
+
+STATUS = LOGS / 'github_sync.json'
+STATE = 'sync-state.json'  # in both repositories: path -> blob sha of the last sync
+TOP = 'AI_Workflow/'
+CODE = ('.py', '.r', '.ipynb', '.js', '.sh', '.ps1', '.toml', '.yml', '.yaml', '.txt', '.md')
+EMAIL = re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+')
+HOME = re.compile(r'[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s"\'`]+')
+PLATFORM = ('AI_Studio.md', 'Readme.md', '工作台使用说明.md', 'AI_Workflow.cmd',
+            '00_Platform/01_Paperclip/package.json', '00_Platform/02_n8n/package.json', '00_Platform/02_n8n/workflows/*.json',
+            '00_Platform/04_Claude_Configuration/*.json', '00_Platform/05_Codex_Configuration/*.json', '00_Platform/06_Python_Workers/*.py',
+            '00_Platform/07_System_Configuration/*.ps1', '00_Platform/07_System_Configuration/*.py',
+            '00_Platform/07_System_Configuration/agents.json', '00_Platform/07_System_Configuration/Directory_List.txt',
+            *('00_Platform/07_System_Configuration/Desktop/' + x for x in ('*.js', '*.css', '*.html', '*.cs', '*.ps1', '*.png', '*.ico', 'LICENSE.txt')),
+            '0[123]_*/00_Management/01_Agent_Roles/*.md', '0[123]_*/00_Management/02_Workflows/*.json',
+            '05_Management/01_Agent_Registry/agents.yaml', '05_Management/01_Agent_Registry/roles/*.md',
+            '05_Management/02_Task_Registry/run_schema.md', '05_Management/04_Quality_Standards/*.md', '05_Management/05_Permission_Policies/*.md')
+STATUS_TEXT = {'QUEUED': '排队中', 'RUNNING': '进行中', 'WAITING_H1': '等待方向确认', 'WAITING_H2': '等待成品验收', 'PAUSED': '已暂停',
+               'BLOCKED': '等待处理', 'ACCEPTED': '已验收'}
+STEP_TEXT = {'done': '完成', 'running': '进行中', 'pending': '未开始', 'failed': '未通过', 'waiting': '等待确认'}
+
+
+class Blocked(ValueError):
+    """Something in the files must not become public."""
+
+
+# ---------------------------------------------------------------- what is shared
+
+def platform_paths():
+    return [p for g in PLATFORM for p in sorted(ROOT.glob(g)) if p.is_file()]
+
+
+def tidy(text):
+    """Generated pages never carry mail addresses or the Windows user folder."""
+    return HOME.sub('%USERPROFILE%', EMAIL.sub('（邮箱已隐去）', str(text)))
+
+
+def _doc(s, step):
+    out = next((o for st in expand('R') if st['id'] == step for o in st['outputs'] if o['path'].endswith('.md')), None)
+    p = out and safe(ROOT / s['project'] / path_of(out['path'], s['id']))
+    return p.read_text(encoding='utf-8-sig', errors='replace').replace('\r\n', '\n').strip() if p and p.is_file() else ''
+
+
+def _sections(text):
+    """'## 1 核心问题' … -> title and {number: (heading, body)}"""
+    title = re.search(r'^# (.+)$', text, re.M)
+    parts = re.split(r'^## +(.+)$', text, flags=re.M)
+    found = {}
+    for head, body in zip(parts[1::2], parts[2::2]):
+        m = re.match(r'(\d+)[\s.、]*(.+)', head.strip())
+        found[m.group(1) if m else head.strip()] = (m.group(2) if m else head.strip(), body.strip())
+    return (re.sub(r'^(立项书|研究方向书)[:：]\s*', '', title.group(1)) if title else ''), found
+
+
+def _grams(text):
+    t = re.sub(r'\([^)]*https?:[^)]*\)|[\W_]+', '', text)
+    return {t[i:i + 2] for i in range(len(t) - 1)}
+
+
+def _new_only(body, known, limit=0.62):
+    """Blocks and list items of the proposal that the direction document does not already say. Wording is never changed."""
+    have, out = _grams(known), []
+    for block in re.split(r'\n{2,}', body):
+        if block.lstrip().startswith('|'):
+            continue  # both documents carry the same candidate table
+        items = re.split(r'\n(?=(?:[-*]|\d+\.) )', block)
+        kept = [i for i in items if len(g := _grams(i)) < 4 or len(g & have) / len(g) < limit]
+        if kept:
+            out.append('\n'.join(kept))
+    # a lead-in such as "**数据**（…）" whose content was dropped
+    return '\n\n'.join(b for i, b in enumerate(out) if not (re.fullmatch(r'\*\*[^*]+\*\*(（[^）]*）)?', b.strip())
+                       and (i + 1 == len(out) or re.match(r'\*\*[^*]+\*\*', out[i + 1]))))
+
+
+def merged(s):
+    """One project description from the proposal and the direction document: (title, markdown body)."""
+    brief, direction = _doc(s, 'brief'), _doc(s, 'direction')
+    (bt, b), (dt, d) = _sections(brief), _sections(direction)
+    if not (direction and brief) or not {'1', '2', '3', '4', '5'} <= set(b) & set(d):  # unusual layout: keep both in full
+        body = '\n\n'.join(re.sub(r'^# .+\n?', '', x, count=1, flags=re.M).strip() for x in (direction, brief) if x)
+        return dt or bt or s['project_name'], tidy(body)
+    parts = [('核心问题', d['1'][1]), ('研究目标', d['2'][1]), ('研究内容', d['3'][1]), (d['4'][0], d['4'][1]),
+             ('数据、验证与范围补充', _new_only(b['3'][1], direction)), (b['4'][0], b['4'][1]),
+             ('主要风险与待定事项', '\n\n'.join(x for x in (d['5'][1], _new_only(b['5'][1], direction)) if x)),
+             ('方向批准意见', (s.get('gates', {}).get('H1') or {}).get('note') or '')]
+    return dt or bt, tidy('\n\n'.join(f'## {i} {h}\n\n{t}' for i, (h, t) in enumerate([p for p in parts if p[1]], 1)))
+
+
+def figures(s):
+    """Typical regional figures: region_*.png chosen by R05, else names that sound like maps."""
+    lim = registry()['publishing']['sync']
+    base = safe(ROOT / s['project'] / '05_Images' / s['id'] / 'figures')
+    ready = s['steps'].get('analysis', {}).get('status') == 'done'
+    found = [p for p in sorted(base.glob('*.png')) if p.stat().st_size <= lim['figure_mb'] * 1e6] if ready and base.is_dir() else []
+    chosen = [p for p in found if p.name.lower().startswith('region_')] or \
+        [p for p in found if re.search(r'map|region|spatial|area|nsw|分布|区域', p.stem, re.I)] or found[:2]
+    return chosen[:lim['figures']]
+
+
+def code_files(s):
+    base = safe(ROOT / s['project'] / '04_Code' / s['id'])
+    if not base.is_dir():
+        return []
+    return [(p.relative_to(base).as_posix(), p) for p in sorted(base.rglob('*'))
+            if p.is_file() and p.suffix.lower() in CODE and p.stat().st_size < 1e6 and not {'__pycache__', '.git', 'node_modules'} & set(p.parts) and safe(p)]
+
+
+def _when(t):
+    return datetime.fromisoformat(t).strftime('%Y-%m-%d %H:%M') if t else ''
+
+
+def _cell(t):
+    return re.sub(r'\s+', ' ', tidy(t)).replace('|', '\\|')
+
+
+def record(s):
+    """Run record with Phil's review opinions, as Markdown."""
+    name = roles()
+    u = s.get('usage', {})
+    out = [f'# 运行记录 {s["id"]}', '', f'**项目**：{s["project_name"]}  ', f'**开始**：{_when(s["created"])}  ', f'**状态**：{STATUS_TEXT.get(s["status"], s["status"])}  ',
+           f'**AI 调用**：{u.get("calls", 0)} 次（Claude Code {u.get("claude", 0)}，Codex {u.get("codex", 0)}），约 {round(u.get("seconds", 0) / 60)} 分钟', '', '## 审核意见', '']
+    if not s.get('decisions'):
+        out += ['还没有审核意见。', '']
+    for n, d in enumerate(s.get('decisions', []), 1):
+        gate = {'H1': 'H1 方向确认', 'H2': 'H2 成品验收'}.get(d['gate'], d['gate'])
+        out += [f'### {n}. {gate} · {"批准" if d["action"] == "approve" else "退回修改"} · {_when(d["time"])}', '', tidy(d.get('note') or '（无补充意见）'), '']
+    out += ['## 步骤', '', '| # | 步骤 | 角色 | 平台与模型 | 状态 | 完成时间 | 用时（分钟） | 结果摘要 |', '|---|---|---|---|---|---|---|---|']
+    for st in expand(s['line']):
+        r = s['steps'].get(st['id'], {})
+        who = 'Phil' if st['kind'] == 'gate' else f'{st["role"]} {name[st["role"]]["name"]}'
+        made = {'claude': 'Claude Code', 'codex': 'Codex', 'local': '本机程序'}.get(r.get('provider'), '')
+        out.append('| ' + ' | '.join(_cell(x) for x in (st['index'] + 1, st['title'], who, f'{made} {r.get("model") or ""}'.strip(), STEP_TEXT.get(r.get('status'), r.get('status') or ''),
+                   _when(r.get('ended')), round(r['seconds'] / 60, 1) if r.get('seconds') else '', r.get('summary') or '')) + ' |')
+    if s.get('open_issues'):
+        out += ['', '## 遗留问题', ''] + [f'- {_cell(i.get("detail") or i.get("text") or json.dumps(i, ensure_ascii=False))}' for i in s['open_issues']]
+    out += ['', '## 时间线', '', '| 时间 | 事件 |', '|---|---|'] + [f'| {_when(e["time"])} | {_cell(e["text"])} |' for e in s.get('history', [])]
+    return '\n'.join(out) + '\n'
+
+
+def research():
+    """[(folder, name, runs newest first)] for research projects that have something to show."""
+    runs = [s for s in list_runs() if s['line'] == 'R' and s['status'] != 'CANCELLED']
+    out = []
+    for p in projects()['R']:
+        mine = [s for s in runs if s['project'] == p['id'] and (_doc(s, 'brief') or s.get('decisions'))]
+        if mine:
+            out.append((p['id'].split('/')[1], p['name'], mine))
+    return out
+
+
+def progress(s):
+    steps = expand(s['line'])
+    done = sum(s['steps'].get(x['id'], {}).get('status') == 'done' for x in steps)
+    return f'{STATUS_TEXT.get(s["status"], s["status"])}，已完成 {done}/{len(steps)} 步'
+
+
+NOTICE = '本页由程序自动同步。研究仍在进行，内容可能修改；未经最终验收的结果请勿引用。'
+
+
+def notice(s):
+    return '本项目已通过最终验收。' if s['status'] == 'ACCEPTED' else NOTICE
+
+
+def build_repo():
+    files = {TOP + p.relative_to(ROOT).as_posix(): p.read_bytes() for p in platform_paths()}
+    rows = []
+    for folder, name, runs in research():
+        s, base = runs[0], f'projects/{folder}/'
+        title, body = merged(s)
+        figs, codes = figures(s), [(r, c) for r in runs for c in code_files(r)]
+        link = [f'- [运行记录与审核意见 {r["id"]}](records/{r["id"]}.md)' for r in runs]
+        link += [f'- [代码 {i}](code/{i}/)' for i in dict.fromkeys(r['id'] for r, _ in codes)]
+        final = ((s.get('publish') or {}).get('channels') or {}).get('github') or {}
+        if final.get('state') == 'ONLINE':
+            link.append(f'- [论文与成品]({final["url"]})')
+        page = [f'# {title}', '', f'**项目**：{name}  ', f'**进度**：{progress(s)}', '', f'> {notice(s)}', '', body, '']
+        if figs:
+            page += ['## 典型区域图表', ''] + [f'![{p.stem}](figures/{quote(p.name)})\n' for p in figs]
+        files[base + 'README.md'] = '\n'.join(page + ['## 相关文件', ''] + link + ['']).encode()
+        files.update({f'{base}figures/{p.name}': p.read_bytes() for p in figs})
+        files.update({f'{base}code/{r["id"]}/{rel}': p.read_bytes() for r, (rel, p) in codes})
+        files.update({f'{base}records/{r["id"]}.md': record(r).encode() for r in runs})
+        rows.append(f'| [{title}]({base}README.md) | {name} | {progress(s)} |')
+    site = registry()['publishing']
+    files['README.md'] = '\n'.join([
+        '# research', '', '用 AI 智能体流水线完成的遥感与地学研究。每个项目由 Phil 提出问题、确认方向并验收成品，中间步骤由 AI 角色完成。', '',
+        '## 研究项目', '', '| 项目 | 分类 | 进度 |', '|---|---|---|', *rows, '', f'网页版：{site["site"]}{site["sync"]["site_path"]}', '', '## 目录', '', '| 目录 | 内容 |', '|---|---|',
+        '| `projects/<项目>/README.md` | 项目说明，由立项书和研究方向书合并 |', '| `projects/<项目>/code/` | 项目代码 |', '| `projects/<项目>/figures/` | 典型区域图表 |',
+        '| `projects/<项目>/records/` | 运行记录和审核意见 |', '| [`AI_Workflow/`](AI_Workflow/) | 平台程序、角色配置和说明文档，从 [AI_Studio.md](AI_Workflow/AI_Studio.md) 开始看 |', '',
+        '原始数据、处理后数据和过程文件不在这里。内容由程序自动同步。', '']).encode()
+    return files
+
+
+# ---------------------------------------------------------------- website pages
+
+def _page(depth, title, desc, url, body):
+    e, up = html.escape, '../' * depth
+    nav = [('index.html', 'home', '首页'), ('analysis/index.html', 'analysis', '研究'), ('tools/index.html', 'tools', '工具'), ('about/index.html', 'about', '关于')]
+    links = '\n'.join(f'        <a href="{up}zh/{h}" data-section="{k}">{t}</a>' for h, k, t in nav)
+    return f'''<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{e(title)} — OzAtlas</title>
+  <meta name="description" content="{e(desc)}">
+  <meta name="theme-color" content="#070b14">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="OzAtlas">
+  <meta property="og:title" content="{e(title)} — OzAtlas">
+  <meta property="og:description" content="{e(desc)}">
+  <meta property="og:url" content="{e(url)}">
+  <link rel="canonical" href="{e(url)}">
+  <link rel="icon" href="{up}assets/img/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="{up}assets/css/style.css">
+</head>
+<body data-root="{up}" data-section="analysis">
+  <header class="site-header">
+    <div class="container">
+      <a class="brand" href="{up}zh/index.html"><img src="{up}assets/img/logo.svg" alt="" width="26" height="26">OzAtlas</a>
+      <button class="nav-toggle" aria-expanded="false">菜单</button>
+      <nav class="nav">
+{links}
+      </nav>
+    </div>
+  </header>
+  <main>
+{body}
+  </main>
+  <footer class="site-footer"><div class="container"><div><b style="color:#e6edf6">OzAtlas</b> · 遥感、空间建模与实用工具。<br>© <span data-year></span> OzAtlas</div></div></footer>
+  <script src="{up}assets/js/main.js"></script>
+</body>
+</html>
+'''.encode()
+
+
+def render(markdown):
+    """Markdown to HTML with raw HTML switched off: project text quotes the web and must not run anything."""
+    from markdown_it import MarkdownIt
+    out = MarkdownIt('commonmark', {'html': False}).enable('table').disable('image').render(markdown)
+    return out.replace('<table>', '<div style="overflow-x:auto"><table class="data">').replace('</table>', '</table></div>')
+
+
+def build_site():
+    pub = registry()['publishing']
+    home, repo = pub['sync']['site_path'], settings().get('research_repo') or pub['research_repo']
+    files, cards, e = {}, [], html.escape
+    for folder, name, runs in research():
+        s, slug = runs[0], folder.lower().replace('_', '-')
+        title, body = merged(s)
+        figs = figures(s)
+        gh = f'https://github.com/{repo}/tree/HEAD/projects/{quote(folder)}'
+        lead = re.search(r'\*\*主问题\*\*[:：]\s*(.+)', body) or re.search(r'^(?![#>|\-*\d]).{12,}$', body, re.M)
+        lead = re.sub(r'\[([^\]]+)\]\([^)]*\)|\*\*', lambda m: m.group(1) or '', lead.group(lead.lastindex or 0)) if lead else name
+        gallery = '<h2>典型区域图表</h2><div class="gallery">' + ''.join(
+            f'<figure><img src="figures/{quote(p.name)}" alt="{e(p.stem)}" loading="lazy"><figcaption>{e(p.stem)}</figcaption></figure>' for p in figs) + '</div>' if figs else ''
+        files[f'{home}{slug}/index.html'] = _page(home.count('/') + 1, title, lead[:150], f'{pub["site"]}{home}{slug}/', f'''    <article class="article">
+      <div class="breadcrumb"><a href="../index.html">研究项目</a> / {e(name)}</div>
+      <h1>{e(title)}</h1>
+      <div class="byline"><span>{e(name)}</span><span>{e(progress(s))}</span><a href="{e(gh)}">GitHub：代码、运行记录与审核意见</a></div>
+      <div class="note">{e(notice(s))}</div>
+      {render(body)}
+      {gallery}
+    </article>''')
+        files.update({f'{home}{slug}/figures/{p.name}': p.read_bytes() for p in figs})
+        cards.append(f'<a class="card" href="{slug}/index.html"><div class="tags"><span class="tag">{e(name)}</span></div><h3>{e(title)}</h3><p>{e(lead[:160])}</p><div class="meta">{e(progress(s))}</div></a>')
+    files[home + 'index.html'] = _page(home.count('/'), '研究项目', '正在进行的遥感与地学研究：研究问题、方法、图表和进度。', pub['site'] + home, f'''    <section class="page-head"><div class="container">
+      <div class="eyebrow">// PROJECTS</div><h1>研究项目</h1>
+      <p>正在进行的遥感与地学研究。研究由 AI 智能体流水线协助完成，方向和成品由 Phil 审核。</p>
+      <div class="actions"><a class="btn btn-ghost btn-sm" href="https://github.com/{e(repo)}">GitHub 代码库</a><a class="btn btn-ghost btn-sm" href="https://github.com/{e(repo)}/tree/HEAD/AI_Workflow">平台程序与说明</a></div>
+    </div></section>
+    <section class="section" style="padding-top:20px"><div class="container"><div class="grid">{"".join(cards)}</div></div></section>''')
+    return files
+
+
+# ---------------------------------------------------------------- safety and upload
+
+def check(files):
+    """Stop before anything is sent if a file looks like it holds a key, or holds one that is bound on this computer."""
+    held = []
+    for name in [*keys.NAMES, *('data:' + a['id'] for a in registry().get('data_accounts', []) + settings()['data_accounts'])]:
+        try:
+            held.append(keys.secret(name).encode()) if keys.bound(name) else None
+        except ValueError:
+            pass
+    for path, data in files.items():
+        if publisher.SECRET.search(data.decode('utf-8', 'ignore')) or any(len(k) > 8 and k in data for k in held):
+            raise Blocked(f'{path} 疑似包含密钥，已停止上传。请先删除其中的密钥')
+
+
+def blob_sha(data):
+    return hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest()
+
+
+def push(repo, branch, files, prefix, message):
+    """One commit with only the differences. Returns dict(commit, changed, removed, skipped)."""
+    call, gh = publisher.call, publisher.gh
+    info = call('github', 'GET', gh(repo))
+    publisher.need((info.get('permissions') or {}).get('push'), f'令牌没有写入 {repo} 的权限')
+    branch = branch or info['default_branch']
+    ref = gh(f'{repo}/git/ref/heads/{quote(branch)}')
+    head = call('github', 'GET', ref, missing_ok=True)
+    publisher.need(head, f'{repo} 还没有首个提交，请先在 GitHub 初始化仓库')
+    parent = head['object']['sha']
+    base = call('github', 'GET', gh(f'{repo}/git/commits/{parent}'))['tree']['sha']
+    listing = call('github', 'GET', gh(f'{repo}/git/trees/{base}?recursive=1'))
+    publisher.need(not listing.get('truncated'), f'{repo} 文件太多，无法核对')
+    remote = {x['path']: x for x in listing['tree'] if x['type'] == 'blob'}
+    old = {}
+    if prefix + STATE in remote:
+        old = json.loads(base64.b64decode(call('github', 'GET', gh(f'{repo}/git/blobs/{remote[prefix + STATE]["sha"]}'))['content']))['files']
+    before = sum(p.startswith(TOP) for p in old)
+    publisher.need(sum(p.startswith(TOP) for p in files) * 2 >= before, '本机平台文件少了一半以上，已停止同步，请检查磁盘')
+    send, skipped, state = {}, [], {}
+    for path, data in files.items():
+        mine, there = blob_sha(data), remote.get(path, {}).get('sha')
+        starter = path == 'README.md' and not old and remote.get(path, {}).get('size', 0) <= 200  # GitHub's first README
+        if there == mine:
+            state[path] = mine
+        elif there is None and path in old or there and there != old.get(path) and not starter:
+            skipped.append(path + ('（已在 GitHub 上删除）' if there is None else '（已在 GitHub 上修改）'))
+            if path in old:
+                state[path] = old[path]
+        else:
+            send[path], state[path] = data, mine
+    gone = [p for p in old if p not in files and remote.get(p, {}).get('sha') == old[p]]
+    result = dict(commit=None, changed=len(send), removed=len(gone), skipped=skipped, files=len(files))
+    if not send and not gone:
+        return result
+    send[prefix + STATE] = json.dumps(dict(note='自动同步记录，请勿修改', files=state), ensure_ascii=False, indent=1).encode()
+    tree, batches, size = [dict(path=p, mode='100644', type='blob', sha=None) for p in gone], [], 0
+    for path, data in send.items():
+        row = dict(path=path, mode='100644', type='blob')
+        try:
+            row['content'] = data.decode('utf-8')
+            if '\0' in row['content']:
+                raise ValueError
+        except ValueError:
+            row.pop('content', None)
+            row['sha'] = call('github', 'POST', gh(f'{repo}/git/blobs'), dict(content=base64.b64encode(data).decode(), encoding='base64'))['sha']
+        if size + len(data) > 2_000_000 and tree:
+            batches.append(tree)
+            tree, size = [], 0
+        tree.append(row)
+        size += len(data) if 'content' in row else 0
+    for t in [*batches, tree]:
+        base = call('github', 'POST', gh(f'{repo}/git/trees'), dict(base_tree=base, tree=t))['sha']
+    owner = (settings().get('research_repo') or repo).split('/')[0]
+    who = dict(name='AI Workflow', email=f'{owner}@users.noreply.github.com')  # never Phil's real address
+    result['commit'] = call('github', 'POST', gh(f'{repo}/git/commits'), dict(message=message, tree=base, parents=[parent], author=who, committer=who))['sha']
+    call('github', 'PATCH', gh(f'{repo}/git/refs/heads/{quote(branch)}'), dict(sha=result['commit'], force=False))
+    return result
+
+
+# ---------------------------------------------------------------- when to sync
+
+def ready():
+    st = settings()
+    return bool(st.get('github_sync') and st.get('research_repo') and keys.bound('research'))
+
+
+def mark(runs=None):
+    """Changes when a run reaches a new state, Phil decides something, or the platform itself changes."""
+    runs = [(s['id'], s['status'], len(s.get('decisions', [])), s['steps'].get('analysis', {}).get('status')) for s in (runs if runs is not None else list_runs())
+            if s['line'] == 'R' and s['status'] not in ('QUEUED', 'RUNNING')]
+    return hashlib.sha256(json.dumps([sorted(runs), [(p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in platform_paths()]]).encode()).hexdigest()
+
+
+def sync():
+    """Repository first, then the website. The result is kept for the workbench."""
+    st = settings()
+    pub = registry()['publishing']
+    with file_lock(publisher.GIT_LOCK, timeout=600):
+        old = read_json(STATUS, {}) or {}
+        out = dict(started=now(), mark=mark(), last_ok=old.get('last_ok'), repo=old.get('repo'), site=old.get('site'), error=None)
+        write_json(STATUS, dict(out, running=True))
+        try:
+            publisher.need(st.get('research_repo'), '尚未设置科研代码库')
+            for key, repo, branch, make, prefix in (('repo', st['research_repo'], None, build_repo, ''),
+                                                    ('site', pub['site_repo'], pub['site_branch'], build_site, pub['sync']['site_path'])):
+                if key == 'site' and not keys.bound('github'):
+                    out['error'] = '网站令牌未绑定，只同步了代码库'
+                    continue
+                files = make()
+                check(files)
+                r = push(repo, branch, files, prefix, 'Sync research projects')
+                last = (old.get(key) or {}).get('commit')
+                out[key] = dict(r, commit=r['commit'] or last, time=now(), url=f'https://github.com/{repo}' if key == 'repo' else pub['site'] + prefix)
+            if not out['error']:
+                out['last_ok'] = now()
+        except Exception as e:
+            out['error'] = (str(e) or type(e).__name__)[:400]
+        out['finished'] = now()
+        write_json(STATUS, out)
+    return out
+
+
+def trigger():
+    """Sync in a process of its own so nothing waits for GitHub."""
+    if os.environ.get('AIWF_NOSPAWN') or os.environ.get('AIWF_NOSYNC') or not ready():
+        return False
+    subprocess.Popen([sys.executable, '-I', '-B', str(Path(__file__).resolve()), 'run'], cwd=str(ROOT), close_fds=True,
+                     creationflags=0x00000008 | 0x00000200 | getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return True
+
+
+def due(runs=None):
+    last = read_json(STATUS, {}) or {}
+    ago = lambda t: datetime.now().astimezone() - datetime.fromisoformat(t) if t else timedelta(days=99)
+    if ago(last.get('started')) < timedelta(minutes=30 if last.get('error') else 5):
+        return False
+    return bool(last.get('error')) or ago(last.get('last_ok')) > timedelta(hours=24) or last.get('mark') != mark(runs)
+
+
+def view():
+    last = read_json(STATUS, {}) or {}
+    return dict(on=bool(settings().get('github_sync')), ready=ready(), **{k: last.get(k) for k in ('started', 'finished', 'last_ok', 'error', 'repo', 'site')},
+                running=bool(last.get('running')) and datetime.now().astimezone() - datetime.fromisoformat(last['started']) < timedelta(minutes=15))
+
+
+if __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8')
+    if sys.argv[1:2] == ['preview'] and len(sys.argv) == 3:
+        for name, files in (('repo', build_repo()), ('site', build_site())):
+            check(files)
+            for path, data in files.items():
+                target = Path(sys.argv[2]) / name / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+            print(name, len(files), 'files', round(sum(map(len, files.values())) / 1e6, 2), 'MB')
+    elif sys.argv[1:] == ['run']:
+        print(json.dumps(sync(), ensure_ascii=False, indent=2))
+    else:
+        raise SystemExit(__doc__)

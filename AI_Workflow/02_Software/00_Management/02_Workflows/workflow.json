@@ -1,0 +1,461 @@
+{
+  "notice": "由 configure.py 根据 agents.json 生成，请勿手改",
+  "line": "S",
+  "name": "Windows 软件",
+  "chief": "S01",
+  "product": "一个可运行的 Windows 10/11 x64 桌面应用：便携 zip（含 exe）与 SHA256SUMS、完整源码与测试、测试与代码审查报告、用户手册。",
+  "product_steps": [
+    "release_build",
+    "docs",
+    "develop",
+    "test",
+    "code_review"
+  ],
+  "gates": {
+    "H1": {
+      "name": "方向确认",
+      "when": "需求分析师写好立项书、本线负责人写好方向方案之后",
+      "phil": "批准方向，或写修改意见退回重写立项书与方向方案"
+    },
+    "H2": {
+      "name": "成品验收与发布",
+      "when": "成品、质量报告、发布素材和发布准备包齐备之后",
+      "phil": "验收通过并勾选要发布的渠道（GitHub、OzAtlas 网站、Socialync 五个平台），归档到 11_Products 后由 n8n 执行发布；或写意见并指定从哪一步返工"
+    }
+  },
+  "steps": [
+    {
+      "index": 1,
+      "id": "brief",
+      "title": "立项书",
+      "kind": "work",
+      "role": "C01",
+      "gate": null,
+      "inputs": [],
+      "outputs": [
+        "00_Requirements/{run}/brief.md",
+        "00_Requirements/{run}/brief.json"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": "claude"
+    },
+    {
+      "index": 2,
+      "id": "positioning",
+      "title": "产品定位",
+      "kind": "work",
+      "role": "B01",
+      "gate": null,
+      "inputs": [
+        "brief"
+      ],
+      "outputs": [
+        "00_Requirements/{run}/positioning.md"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": "claude"
+    },
+    {
+      "index": 3,
+      "id": "prd",
+      "title": "产品需求文档",
+      "kind": "work",
+      "role": "S01",
+      "gate": null,
+      "inputs": [
+        "brief",
+        "positioning"
+      ],
+      "outputs": [
+        "00_Requirements/{run}/prd.md"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": "claude"
+    },
+    {
+      "index": 4,
+      "id": "H1",
+      "title": "Phil 方向确认",
+      "kind": "gate",
+      "role": null,
+      "gate": "H1",
+      "inputs": [],
+      "outputs": [],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 5,
+      "id": "architecture",
+      "title": "架构设计",
+      "kind": "work",
+      "role": "S02",
+      "gate": null,
+      "inputs": [
+        "prd"
+      ],
+      "outputs": [
+        "00_Requirements/{run}/architecture.md"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 6,
+      "id": "ux",
+      "title": "UI/UX 设计",
+      "kind": "work",
+      "role": "S03",
+      "gate": null,
+      "inputs": [
+        "positioning",
+        "prd",
+        "architecture"
+      ],
+      "outputs": [
+        "00_Requirements/{run}/ui_spec.md",
+        "05_Images/{run}/wireframes"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 7,
+      "id": "test_design",
+      "title": "验收用例设计（开发前）",
+      "kind": "work",
+      "role": "S06",
+      "gate": null,
+      "inputs": [
+        "prd",
+        "ux"
+      ],
+      "outputs": [
+        "10_Quality_Control/{run}/test_plan.md",
+        "10_Quality_Control/{run}/acceptance_tests.json"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 8,
+      "id": "tasks",
+      "title": "开发任务拆解",
+      "kind": "work",
+      "role": "S04",
+      "gate": null,
+      "inputs": [
+        "prd",
+        "architecture",
+        "ux",
+        "test_design"
+      ],
+      "outputs": [
+        "00_Requirements/{run}/tasks.md"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 9,
+      "id": "develop",
+      "title": "编码实现",
+      "kind": "work",
+      "role": "S05",
+      "gate": null,
+      "inputs": [
+        "prd",
+        "architecture",
+        "ux",
+        "tasks",
+        "test_design"
+      ],
+      "outputs": [
+        "04_Code/{run}",
+        "08_Results/{run}/build/build_log.md"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 10,
+      "id": "test",
+      "title": "测试执行",
+      "kind": "review",
+      "role": "S06",
+      "gate": null,
+      "inputs": [
+        "prd",
+        "test_design"
+      ],
+      "outputs": [
+        "10_Quality_Control/{run}/test_report.md"
+      ],
+      "reviews": [
+        "develop"
+      ],
+      "rework": [
+        "develop"
+      ],
+      "max_rounds": 3,
+      "solo": null
+    },
+    {
+      "index": 11,
+      "id": "code_review",
+      "title": "代码审查",
+      "kind": "review",
+      "role": "S07",
+      "gate": null,
+      "inputs": [
+        "prd",
+        "architecture"
+      ],
+      "outputs": [
+        "10_Quality_Control/{run}/code_review.md"
+      ],
+      "reviews": [
+        "develop"
+      ],
+      "rework": [
+        "develop",
+        "architecture"
+      ],
+      "max_rounds": 2,
+      "solo": null
+    },
+    {
+      "index": 12,
+      "id": "release_build",
+      "title": "构建与打包",
+      "kind": "work",
+      "role": "S08",
+      "gate": null,
+      "inputs": [
+        "develop",
+        "test",
+        "code_review"
+      ],
+      "outputs": [
+        "08_Results/{run}/release",
+        "08_Results/{run}/release/SHA256SUMS.txt",
+        "08_Results/{run}/release/release_notes.md"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 13,
+      "id": "docs",
+      "title": "用户文档",
+      "kind": "work",
+      "role": "S09",
+      "gate": null,
+      "inputs": [
+        "prd",
+        "ux",
+        "release_build"
+      ],
+      "outputs": [
+        "09_Documents/{run}/user_manual.md",
+        "09_Documents/{run}/README.md"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 14,
+      "id": "acceptance",
+      "title": "成品验收审计",
+      "kind": "review",
+      "role": "C02",
+      "gate": null,
+      "inputs": [],
+      "outputs": [
+        "10_Quality_Control/{run}/acceptance.md"
+      ],
+      "reviews": [
+        "release_build",
+        "docs",
+        "develop",
+        "test",
+        "code_review"
+      ],
+      "rework": [
+        "architecture",
+        "ux",
+        "test_design",
+        "tasks",
+        "develop",
+        "release_build",
+        "docs"
+      ],
+      "max_rounds": 1,
+      "solo": null
+    },
+    {
+      "index": 15,
+      "id": "copy",
+      "title": "发布文案",
+      "kind": "work",
+      "role": "B02",
+      "gate": null,
+      "inputs": [
+        "brief",
+        "release_build",
+        "docs",
+        "develop",
+        "test",
+        "code_review"
+      ],
+      "outputs": [
+        "09_Documents/{run}/launch/copy.md",
+        "09_Documents/{run}/launch/posts.json"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 16,
+      "id": "site",
+      "title": "网站页面与开源发布包",
+      "kind": "work",
+      "role": "B06",
+      "gate": null,
+      "inputs": [
+        "brief",
+        "copy",
+        "release_build",
+        "docs",
+        "develop",
+        "test",
+        "code_review"
+      ],
+      "outputs": [
+        "09_Documents/{run}/publish/site/index.html",
+        "09_Documents/{run}/publish/repo/README.md",
+        "09_Documents/{run}/publish/manifest.json"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 17,
+      "id": "channels",
+      "title": "渠道与增长计划",
+      "kind": "work",
+      "role": "B03",
+      "gate": null,
+      "inputs": [
+        "brief",
+        "copy"
+      ],
+      "outputs": [
+        "09_Documents/{run}/launch/channel_plan.md"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 18,
+      "id": "metrics",
+      "title": "指标与复盘方案",
+      "kind": "work",
+      "role": "B05",
+      "gate": null,
+      "inputs": [
+        "brief",
+        "channels"
+      ],
+      "outputs": [
+        "09_Documents/{run}/launch/metrics_plan.md",
+        "09_Documents/{run}/launch/review_template.csv"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 19,
+      "id": "launch",
+      "title": "发布准备包",
+      "kind": "work",
+      "role": "B04",
+      "gate": null,
+      "inputs": [
+        "brief",
+        "copy",
+        "site",
+        "channels",
+        "metrics",
+        "acceptance"
+      ],
+      "outputs": [
+        "09_Documents/{run}/launch/launch_checklist.md"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 20,
+      "id": "package",
+      "title": "候选成品清单",
+      "kind": "package",
+      "role": "C03",
+      "gate": null,
+      "inputs": [],
+      "outputs": [
+        "08_Results/{run}/candidate/manifest.json"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 21,
+      "id": "H2",
+      "title": "Phil 成品验收",
+      "kind": "gate",
+      "role": null,
+      "gate": "H2",
+      "inputs": [],
+      "outputs": [],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    }
+  ]
+}

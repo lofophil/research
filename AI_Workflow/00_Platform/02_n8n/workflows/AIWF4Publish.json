@@ -1,0 +1,88 @@
+{
+  "id": "AIWF4Publish",
+  "name": "AIWF · 发布执行",
+  "active": false,
+  "nodes": [
+    {
+      "name": "H2 批准后触发",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "aiwf-publish",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "webhookId": "5c96d1ea-15ae-579d-a85d-f83050e3212d",
+      "id": "d8b08060-5cde-5abd-9dfa-f8c089d916b7",
+      "position": [
+        0,
+        240
+      ]
+    },
+    {
+      "name": "执行获批的发布",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8790/publish",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-AIWF-Token",
+              "value": "{{BRIDGE_TOKEN}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ run: $json.body.run }) }}",
+        "options": {
+          "timeout": 7200000
+        }
+      },
+      "id": "827bd58f-0814-5bed-8bc7-3db3ff2049e3",
+      "position": [
+        260,
+        240
+      ]
+    },
+    {
+      "id": "244363b2-e709-5b3f-af87-f6351039d19b",
+      "name": "说明",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "content": "## 发布执行\nPhil 在 H2 勾选渠道并批准后触发。本机接口只发布运行记录里已冻结的内容：Socialync 五个平台、GitHub 代码库、Release、OzAtlas 网站。\n密钥在 Windows 凭据管理器中，不在 n8n。",
+        "width": 620,
+        "height": 190
+      }
+    }
+  ],
+  "connections": {
+    "H2 批准后触发": {
+      "main": [
+        [
+          {
+            "node": "执行获批的发布",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Australia/Sydney",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all"
+  }
+}

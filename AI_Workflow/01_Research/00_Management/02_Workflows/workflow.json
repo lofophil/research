@@ -1,0 +1,516 @@
+{
+  "notice": "由 configure.py 根据 agents.json 生成，请勿手改",
+  "line": "R",
+  "name": "科研论文",
+  "chief": "R01",
+  "product": "一篇可投稿的英文学术论文：DOCX + PDF、Markdown 源稿、出版级图表、可复现代码与数据卡、审稿与复现报告、投稿包。",
+  "product_steps": [
+    "manuscript",
+    "analysis",
+    "submission",
+    "data",
+    "experiment"
+  ],
+  "gates": {
+    "H1": {
+      "name": "方向确认",
+      "when": "需求分析师写好立项书、本线负责人写好方向方案之后",
+      "phil": "批准方向，或写修改意见退回重写立项书与方向方案"
+    },
+    "H2": {
+      "name": "成品验收与发布",
+      "when": "成品、质量报告、发布素材和发布准备包齐备之后",
+      "phil": "验收通过并勾选要发布的渠道（GitHub、OzAtlas 网站、Socialync 五个平台），归档到 11_Products 后由 n8n 执行发布；或写意见并指定从哪一步返工"
+    }
+  },
+  "steps": [
+    {
+      "index": 1,
+      "id": "brief",
+      "title": "立项书",
+      "kind": "work",
+      "role": "C01",
+      "gate": null,
+      "inputs": [],
+      "outputs": [
+        "00_Requirements/{run}/brief.md",
+        "00_Requirements/{run}/brief.json"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": "claude"
+    },
+    {
+      "index": 2,
+      "id": "direction",
+      "title": "研究方向书",
+      "kind": "work",
+      "role": "R01",
+      "gate": null,
+      "inputs": [
+        "brief"
+      ],
+      "outputs": [
+        "00_Requirements/{run}/research_direction.md"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": "claude"
+    },
+    {
+      "index": 3,
+      "id": "H1",
+      "title": "Phil 方向确认",
+      "kind": "gate",
+      "role": null,
+      "gate": "H1",
+      "inputs": [],
+      "outputs": [],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 4,
+      "id": "literature",
+      "title": "文献综述",
+      "kind": "work",
+      "role": "R02",
+      "gate": null,
+      "inputs": [
+        "brief",
+        "direction"
+      ],
+      "outputs": [
+        "09_Documents/{run}/literature/review.md",
+        "09_Documents/{run}/literature/references.bib",
+        "09_Documents/{run}/literature/evidence_matrix.csv"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": "claude"
+    },
+    {
+      "index": 5,
+      "id": "protocol",
+      "title": "预注册实验协议",
+      "kind": "work",
+      "role": "R01",
+      "gate": null,
+      "inputs": [
+        "brief",
+        "direction",
+        "literature"
+      ],
+      "outputs": [
+        "00_Requirements/{run}/protocol.md",
+        "00_Requirements/{run}/protocol.json"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": "claude"
+    },
+    {
+      "index": 6,
+      "id": "sources",
+      "title": "数据下载清单",
+      "kind": "work",
+      "role": "R03",
+      "gate": null,
+      "inputs": [
+        "brief",
+        "protocol"
+      ],
+      "outputs": [
+        "08_Results/{run}/data/downloads.json",
+        "08_Results/{run}/data/data_sources.md"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 7,
+      "id": "download",
+      "title": "本机下载数据",
+      "kind": "fetch",
+      "role": "C00",
+      "gate": null,
+      "inputs": [
+        "sources"
+      ],
+      "outputs": [
+        "08_Results/{run}/data/download_log.json"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 8,
+      "id": "data",
+      "title": "数据质检与预处理",
+      "kind": "work",
+      "role": "R03",
+      "gate": null,
+      "inputs": [
+        "protocol",
+        "sources",
+        "download"
+      ],
+      "outputs": [
+        "08_Results/{run}/data/data_card.md",
+        "04_Code/{run}/data",
+        "02_Processed_Data/{run}"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 9,
+      "id": "experiment",
+      "title": "实验运行",
+      "kind": "work",
+      "role": "R04",
+      "gate": null,
+      "inputs": [
+        "protocol",
+        "data"
+      ],
+      "outputs": [
+        "04_Code/{run}/experiments",
+        "08_Results/{run}/experiments/results.json",
+        "08_Results/{run}/experiments/run_log.md"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 10,
+      "id": "analysis",
+      "title": "统计分析与图表",
+      "kind": "work",
+      "role": "R05",
+      "gate": null,
+      "inputs": [
+        "protocol",
+        "experiment"
+      ],
+      "outputs": [
+        "05_Images/{run}/figures",
+        "08_Results/{run}/analysis/analysis.md"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 11,
+      "id": "reproduce",
+      "title": "独立复现",
+      "kind": "review",
+      "role": "R09",
+      "gate": null,
+      "inputs": [
+        "protocol"
+      ],
+      "outputs": [
+        "10_Quality_Control/{run}/reproduction.md"
+      ],
+      "reviews": [
+        "data",
+        "experiment",
+        "analysis"
+      ],
+      "rework": [
+        "sources",
+        "data",
+        "experiment",
+        "analysis"
+      ],
+      "max_rounds": 2,
+      "solo": null
+    },
+    {
+      "index": 12,
+      "id": "manuscript",
+      "title": "论文撰写",
+      "kind": "work",
+      "role": "R06",
+      "gate": null,
+      "inputs": [
+        "brief",
+        "literature",
+        "protocol",
+        "experiment",
+        "analysis"
+      ],
+      "outputs": [
+        "09_Documents/{run}/manuscript/manuscript.md",
+        "09_Documents/{run}/manuscript/manuscript.docx",
+        "09_Documents/{run}/manuscript/manuscript.pdf"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": "claude"
+    },
+    {
+      "index": 13,
+      "id": "citations",
+      "title": "引文与数字核查",
+      "kind": "review",
+      "role": "R07",
+      "gate": null,
+      "inputs": [
+        "experiment",
+        "analysis"
+      ],
+      "outputs": [
+        "10_Quality_Control/{run}/citation_audit.md"
+      ],
+      "reviews": [
+        "manuscript",
+        "literature"
+      ],
+      "rework": [
+        "manuscript",
+        "literature"
+      ],
+      "max_rounds": 2,
+      "solo": null
+    },
+    {
+      "index": 14,
+      "id": "peer_review",
+      "title": "模拟同行评审",
+      "kind": "review",
+      "role": "R08",
+      "gate": null,
+      "inputs": [
+        "literature",
+        "reproduce"
+      ],
+      "outputs": [
+        "10_Quality_Control/{run}/peer_review.md"
+      ],
+      "reviews": [
+        "manuscript",
+        "analysis",
+        "protocol"
+      ],
+      "rework": [
+        "manuscript",
+        "analysis",
+        "experiment"
+      ],
+      "max_rounds": 2,
+      "solo": null
+    },
+    {
+      "index": 15,
+      "id": "submission",
+      "title": "投稿包",
+      "kind": "work",
+      "role": "R10",
+      "gate": null,
+      "inputs": [
+        "brief",
+        "manuscript",
+        "peer_review"
+      ],
+      "outputs": [
+        "09_Documents/{run}/submission"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 16,
+      "id": "acceptance",
+      "title": "成品验收审计",
+      "kind": "review",
+      "role": "C02",
+      "gate": null,
+      "inputs": [],
+      "outputs": [
+        "10_Quality_Control/{run}/acceptance.md"
+      ],
+      "reviews": [
+        "manuscript",
+        "analysis",
+        "submission",
+        "data",
+        "experiment"
+      ],
+      "rework": [
+        "literature",
+        "protocol",
+        "sources",
+        "data",
+        "experiment",
+        "analysis",
+        "manuscript",
+        "submission"
+      ],
+      "max_rounds": 1,
+      "solo": null
+    },
+    {
+      "index": 17,
+      "id": "copy",
+      "title": "发布文案",
+      "kind": "work",
+      "role": "B02",
+      "gate": null,
+      "inputs": [
+        "brief",
+        "manuscript",
+        "analysis",
+        "submission",
+        "data",
+        "experiment"
+      ],
+      "outputs": [
+        "09_Documents/{run}/launch/copy.md",
+        "09_Documents/{run}/launch/posts.json"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 18,
+      "id": "site",
+      "title": "网站页面与开源发布包",
+      "kind": "work",
+      "role": "B06",
+      "gate": null,
+      "inputs": [
+        "brief",
+        "copy",
+        "manuscript",
+        "analysis",
+        "submission",
+        "data",
+        "experiment"
+      ],
+      "outputs": [
+        "09_Documents/{run}/publish/site/index.html",
+        "09_Documents/{run}/publish/repo/README.md",
+        "09_Documents/{run}/publish/manifest.json"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 19,
+      "id": "channels",
+      "title": "渠道与增长计划",
+      "kind": "work",
+      "role": "B03",
+      "gate": null,
+      "inputs": [
+        "brief",
+        "copy"
+      ],
+      "outputs": [
+        "09_Documents/{run}/launch/channel_plan.md"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 20,
+      "id": "metrics",
+      "title": "指标与复盘方案",
+      "kind": "work",
+      "role": "B05",
+      "gate": null,
+      "inputs": [
+        "brief",
+        "channels"
+      ],
+      "outputs": [
+        "09_Documents/{run}/launch/metrics_plan.md",
+        "09_Documents/{run}/launch/review_template.csv"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 21,
+      "id": "launch",
+      "title": "发布准备包",
+      "kind": "work",
+      "role": "B04",
+      "gate": null,
+      "inputs": [
+        "brief",
+        "copy",
+        "site",
+        "channels",
+        "metrics",
+        "acceptance"
+      ],
+      "outputs": [
+        "09_Documents/{run}/launch/launch_checklist.md"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 22,
+      "id": "package",
+      "title": "候选成品清单",
+      "kind": "package",
+      "role": "C03",
+      "gate": null,
+      "inputs": [],
+      "outputs": [
+        "08_Results/{run}/candidate/manifest.json"
+      ],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    },
+    {
+      "index": 23,
+      "id": "H2",
+      "title": "Phil 成品验收",
+      "kind": "gate",
+      "role": null,
+      "gate": "H2",
+      "inputs": [],
+      "outputs": [],
+      "reviews": null,
+      "rework": null,
+      "max_rounds": null,
+      "solo": null
+    }
+  ]
+}

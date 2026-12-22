@@ -1,0 +1,279 @@
+"""Offline tests for the GitHub and website mirror: a small in-memory Git server replaces the network."""
+import sys, json, base64, unittest, re
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_pipeline import common, pipeline, FakeAgent
+import os, publisher, keys, gitsync
+
+REPO, SITE = 'phil/research', 'ozatlas/ozatlas.github.io'
+BRIEF = '''# 立项书：甲研究
+
+## 1 核心问题
+
+旧问题说法
+
+## 2 目标
+
+1. 目标
+
+## 3 主要内容与边界
+
+- **数据甲**：使用公开的月度覆盖度产品，时间从二〇一六年开始，覆盖全州范围。
+- **独有内容**：另外保留三个完整流域作为独立测试区域，不参与任何建模。
+
+## 4 验收标准
+
+- AC1：给出误差表。
+
+## 5 需要 Phil 决定的事
+
+1. 无
+'''
+DIRECTION = '''# 研究方向书：甲研究方向
+
+## 1 核心问题
+
+**主问题**：哪些数据能延续？<script>alert(1)</script> [坏链接](javascript:alert(1)) 联系 someone@example.com
+
+## 2 研究目标
+
+1. 筛选
+
+## 3 研究内容
+
+- **数据甲**：使用公开的月度覆盖度产品，时间从二〇一六年开始，覆盖全州范围。
+
+| a | b |
+|---|---|
+| 1 | 2 |
+
+## 4 关键假设与创新点
+
+假设
+
+## 5 主要风险与需要 Phil 决定的事
+
+风险
+'''
+
+
+class Git:
+    """Blobs, trees, commits and one branch per repository, close enough to GitHub's Git data API."""
+    def __init__(self):
+        self.repos, self.log, self.fail, self.n = {}, [], None, 0
+        for r in (REPO, SITE):
+            self.repos[r] = dict(blobs={}, trees={'t0': {}}, commits={'c0': 't0'}, head='c0', authors=[])
+        self.put(REPO, 'README.md', b'# research')
+        self.put(SITE, 'index.html', b'home')
+
+    def put(self, repo, path, data):
+        g = self.repos[repo]
+        tree = dict(self.tree(repo))
+        g['blobs'][gitsync.blob_sha(data)] = data
+        tree.pop(path, None) if data is None else tree.__setitem__(path, gitsync.blob_sha(data))
+        self.commit(g, tree)
+
+    def drop(self, repo, path):
+        g = self.repos[repo]
+        self.commit(g, {k: v for k, v in self.tree(repo).items() if k != path})
+
+    def commit(self, g, tree):
+        self.n += 1
+        g['trees'][f't{self.n}'], g['commits'][f'c{self.n}'], g['head'] = tree, f't{self.n}', f'c{self.n}'
+
+    def tree(self, repo):
+        g = self.repos[repo]
+        return g['trees'][g['commits'][g['head']]]
+
+    def file(self, repo, path):
+        return self.repos[repo]['blobs'][self.tree(repo)[path]]
+
+    def __call__(self, method, url, body, data, headers):
+        ok = lambda o: (200, json.dumps(o).encode())
+        self.log.append((method, url, headers))
+        repo = '/'.join(url.split('/repos/')[1].split('/')[:2])
+        rest, g = url.split(repo, 1)[1], self.repos[repo]
+        if self.fail and self.fail in url and method != 'GET':
+            return 422, b'{"message":"nope"}'
+        if rest == '':
+            return ok(dict(default_branch='main', permissions=dict(push=True)))
+        if rest.startswith('/git/ref/heads/'):
+            return ok(dict(object=dict(sha=g['head'])))
+        if method == 'GET' and rest.startswith('/git/commits/'):
+            return ok(dict(tree=dict(sha=g['commits'][rest.split('/')[-1]])))
+        if method == 'GET' and rest.startswith('/git/trees/'):
+            t = g['trees'][rest.split('/')[-1].split('?')[0]]
+            return ok(dict(truncated=False, tree=[dict(path=p, sha=s, type='blob', size=len(g['blobs'][s])) for p, s in t.items()]))
+        if method == 'GET' and rest.startswith('/git/blobs/'):
+            return ok(dict(content=base64.b64encode(g['blobs'][rest.split('/')[-1]]).decode()))
+        if rest == '/git/blobs':
+            raw = base64.b64decode(body['content'])
+            g['blobs'][gitsync.blob_sha(raw)] = raw
+            return ok(dict(sha=gitsync.blob_sha(raw)))
+        if rest == '/git/trees':
+            t = dict(g['trees'][body['base_tree']])
+            for x in body['tree']:
+                if 'content' in x:
+                    raw = x['content'].encode()
+                    g['blobs'][gitsync.blob_sha(raw)] = raw
+                    t[x['path']] = gitsync.blob_sha(raw)
+                elif x['sha'] is None:
+                    del t[x['path']]
+                else:
+                    t[x['path']] = x['sha']
+            self.n += 1
+            g['trees'][f't{self.n}'] = t
+            return ok(dict(sha=f't{self.n}'))
+        if rest == '/git/commits':
+            self.n += 1
+            assert body['parents'] == [g['head']]
+            g['commits'][f'c{self.n}'] = body['tree']
+            g['authors'].append(body['author'])
+            return ok(dict(sha=f'c{self.n}'))
+        if rest.startswith('/git/refs/heads/') and method == 'PATCH':
+            assert body['force'] is False
+            g['head'] = body['sha']
+            return ok({})
+        raise AssertionError(url)
+
+
+class GitSyncTest(unittest.TestCase):
+    def setUp(self):
+        for s in common.list_runs():
+            common.run_path(s['id']).unlink()
+        gitsync.STATUS.unlink(missing_ok=True)
+        self.git = publisher.TRANSPORT = Git()
+        keys.secret, keys.bound = (lambda s: 'test-key-' + s), (lambda s: True)
+        common.save_settings(dict(research_repo=REPO, github_sync=True))
+        (common.ROOT / 'Readme.md').write_text('说明', encoding='utf-8')
+        s = self.run_ = pipeline.new_run('R', '同步测试')
+        self.base = common.ROOT / s['project']
+        for name, text in (('brief', BRIEF), ('research_direction', DIRECTION)):
+            self.write(f'00_Requirements/{s["id"]}/{name}.md', text)
+        self.write(f'04_Code/{s["id"]}/exp/a.py', 'print(1)\n')
+        self.write(f'04_Code/{s["id"]}/exp/big.csv', '1,2\n')
+        for n in ('region_nsw.png', 'chart.png'):
+            self.write(f'05_Images/{s["id"]}/figures/{n}', b'\x89PNG\0' + n.encode())
+        for private in ('01_Raw_Data', '02_Processed_Data', '08_Results', '09_Documents', '12_Logs'):
+            self.write(f'{private}/{s["id"]}/private.md', 'PRIVATE')
+        with common.edit_run(s['id']) as r:
+            r.update(status='WAITING_H1', decisions=[dict(gate='H1', action='reject', note='请改问题\n第二行', time=common.now())])
+            r['steps']['analysis']['status'] = 'done'
+        self.p = 'projects/' + s['project'].split('/')[1] + '/'
+
+    def write(self, rel, data):
+        f = self.base / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(data if isinstance(data, bytes) else data.encode())
+
+    def test_only_the_listed_content_is_uploaded(self):
+        out = gitsync.sync()
+        self.assertIsNone(out['error'])
+        files = self.git.tree(REPO)
+        rid = self.run_['id']
+        mine = {k for k in files if k.startswith('projects/')}
+        self.assertEqual(mine, {self.p + 'README.md', f'{self.p}records/{rid}.md', f'{self.p}code/{rid}/exp/a.py', self.p + 'figures/region_nsw.png'})
+        self.assertIn('AI_Workflow/Readme.md', files)
+        self.assertTrue(all(k.startswith(('projects/', 'AI_Workflow/')) or k in ('README.md', gitsync.STATE) for k in files))
+        self.assertFalse(any(b'PRIVATE' in self.git.file(REPO, k) for k in files))
+        self.assertIn('请改问题\n第二行', self.git.file(REPO, f'{self.p}records/{rid}.md').decode())
+        self.assertEqual(self.git.file(REPO, self.p + 'figures/region_nsw.png')[:4], b'\x89PNG')
+        self.assertEqual(self.git.repos[REPO]['authors'][0]['email'], 'phil@users.noreply.github.com')
+
+    def test_two_documents_become_one_without_repeats(self):
+        title, body = gitsync.merged(common.load_run(self.run_['id']))
+        self.assertEqual(title, '甲研究方向')
+        self.assertEqual(body.count('**数据甲**'), 1)
+        self.assertIn('**独有内容**', body)
+        self.assertIn('AC1', body)
+        self.assertNotIn('@example.com', body)
+        self.write(f'00_Requirements/{self.run_["id"]}/brief.md', '# 立项书：乙\n\n没有编号的正文')
+        self.assertIn('没有编号的正文', gitsync.merged(common.load_run(self.run_['id']))[1])
+
+    def test_website_pages_are_safe_and_nothing_else_changes(self):
+        gitsync.sync()
+        files = self.git.tree(SITE)
+        self.assertEqual(self.git.file(SITE, 'index.html'), b'home')
+        self.assertTrue(all(k == 'index.html' or k.startswith('zh/research/') for k in files))
+        page = next(self.git.file(SITE, k).decode() for k in files if re.search(r'research/.+/index.html', k))
+        self.assertNotIn('<script>alert', page)
+        self.assertNotIn('href="javascript:', page)
+        self.assertIn('<table class="data">', page)
+        for _, url, h in self.git.log:
+            self.assertEqual(h['Authorization'], 'Bearer test-key-' + ('research' if REPO in url else 'github'))
+
+    def test_no_change_no_commit_and_later_changes_are_small(self):
+        gitsync.sync()
+        head = self.git.repos[REPO]['head']
+        out = gitsync.sync()
+        self.assertEqual((self.git.repos[REPO]['head'], out['repo']['changed']), (head, 0))
+        self.write(f'04_Code/{self.run_["id"]}/exp/a.py', 'print(2)\n')
+        self.assertEqual(gitsync.sync()['repo']['changed'], 1)
+        (self.base / f'04_Code/{self.run_["id"]}/exp/a.py').unlink()
+        self.assertEqual(gitsync.sync()['repo']['removed'], 1)
+
+    def test_edits_and_deletions_on_github_are_respected(self):
+        gitsync.sync()
+        rec, code = f'{self.p}records/{self.run_["id"]}.md', f'{self.p}code/{self.run_["id"]}/exp/a.py'
+        self.git.put(REPO, self.p + 'README.md', b'edited by hand')
+        self.git.drop(REPO, code)
+        self.write(f'04_Code/{self.run_["id"]}/exp/a.py', 'print(3)\n')
+        with common.edit_run(self.run_['id']) as r:
+            r['decisions'].append(dict(gate='H1', action='approve', note='同意', time=common.now()))
+        for _ in range(2):
+            out = gitsync.sync()
+            self.assertEqual(len(out['repo']['skipped']), 2)
+        self.assertEqual(self.git.file(REPO, self.p + 'README.md'), b'edited by hand')
+        self.assertNotIn(code, self.git.tree(REPO))
+        self.assertIn('同意', self.git.file(REPO, rec).decode())
+
+    def test_a_key_stops_everything_before_upload(self):
+        for bad in ('ghp_' + 'a' * 36, 'test-key-research'):
+            self.write(f'04_Code/{self.run_["id"]}/exp/a.py', f'k = "{bad}"\n')
+            out = gitsync.sync()
+            self.assertIn('疑似包含密钥', out['error'])
+            self.assertNotIn(bad, out['error'])
+            self.assertEqual([x for x in self.git.log if x[0] != 'GET'], [])
+
+    def test_failure_is_reported_and_retried(self):
+        self.git.fail = '/git/refs/'
+        out = gitsync.sync()
+        self.assertIn('422', out['error'])
+        self.assertNotIn(gitsync.STATE, self.git.tree(REPO))
+        self.assertFalse(gitsync.due())  # waits 30 minutes
+        self.git.fail = None
+        self.assertIsNone(gitsync.sync()['error'])
+
+    def test_when_it_is_due(self):
+        self.assertTrue(gitsync.due())
+        gitsync.sync()
+        self.assertFalse(gitsync.due())
+        st = common.read_json(gitsync.STATUS)
+        st['started'] = '2026-01-01T00:00:00+11:00'
+        common.write_json(gitsync.STATUS, st)
+        self.assertFalse(gitsync.due())
+        pipeline.approve(self.run_['id'], 'H1')
+        with common.edit_run(self.run_['id']) as r:
+            r['status'] = 'PAUSED'
+        self.assertTrue(gitsync.due())
+        common.save_settings(dict(github_sync=False))
+        self.assertFalse(gitsync.ready())
+
+    def test_missing_platform_files_do_not_empty_the_repository(self):
+        gitsync.sync()
+        old, gitsync.platform_paths = gitsync.platform_paths, lambda: []
+        try:
+            self.assertIn('少了一半', gitsync.sync()['error'])
+        finally:
+            gitsync.platform_paths = old
+
+    def test_cancelled_and_other_lines_stay_private(self):
+        s = pipeline.new_run('S', '私有软件')
+        with common.edit_run(s['id']) as r:
+            r['decisions'] = [dict(gate='H1', action='reject', note='PRIVATE', time=common.now())]
+        pipeline.cancel(self.run_['id'])
+        self.assertFalse(any(k.startswith('projects/') for k in gitsync.build_repo()))
+
+
+if __name__ == '__main__':
+    unittest.main()

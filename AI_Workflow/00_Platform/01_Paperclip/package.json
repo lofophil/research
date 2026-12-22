@@ -1,0 +1,7 @@
+{
+  "name": "workflow-paperclipai",
+  "private": true,
+  "dependencies": {
+    "paperclipai": "2026.1214.0"
+  }
+}

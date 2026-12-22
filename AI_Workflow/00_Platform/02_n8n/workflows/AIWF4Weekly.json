@@ -1,0 +1,95 @@
+{
+  "id": "AIWF4Weekly",
+  "name": "AIWF · 每周 GitHub 参考",
+  "active": false,
+  "nodes": [
+    {
+      "name": "每周一 09:30",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 9,
+              "triggerAtMinute": 30
+            }
+          ]
+        }
+      },
+      "id": "623d4cce-f522-51ff-bbdb-a797e6538bb5",
+      "position": [
+        0,
+        240
+      ]
+    },
+    {
+      "name": "更新参考项目周报",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8790/weekly",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-AIWF-Token",
+              "value": "{{BRIDGE_TOKEN}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ \"{}\" }}",
+        "options": {
+          "timeout": 7200000
+        }
+      },
+      "id": "53b3aa22-2082-58e6-981f-e874e158383e",
+      "position": [
+        260,
+        240
+      ]
+    },
+    {
+      "id": "567c7485-1e37-55fb-8b52-e7ca5733430e",
+      "name": "说明",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "content": "## 每周 GitHub 参考\n检查角色设计所参考的仓库，写入 05_Management/04_Quality_Standards/github_weekly。只生成报告，不改角色。",
+        "width": 620,
+        "height": 190
+      }
+    }
+  ],
+  "connections": {
+    "每周一 09:30": {
+      "main": [
+        [
+          {
+            "node": "更新参考项目周报",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Australia/Sydney",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all"
+  }
+}

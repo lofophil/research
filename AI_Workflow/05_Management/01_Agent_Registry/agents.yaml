@@ -1,0 +1,373 @@
+# 由 configure.py 根据 00_Platform/07_System_Configuration/agents.json 生成，请勿手改。
+version: "4.6.0"
+owner: "Phil"
+roles:
+  - id: C00
+    name: "总制片"
+    en: "Producer / Orchestrator"
+    group: shared
+    executor: local
+    network: false
+    gpu: false
+    refs: ["FoundationAgents/MetaGPT", "HKUDS/ViMax", "paperclipai/paperclip"]
+    steps: ["R.download"]
+  - id: C01
+    name: "需求分析师"
+    en: "Analyst"
+    group: shared
+    executor: claude
+    network: true
+    gpu: false
+    refs: ["bmad-code-org/BMAD-METHOD", "github/spec-kit"]
+    steps: ["R.brief", "S.brief", "E.brief"]
+  - id: C02
+    name: "验收官"
+    en: "Acceptance Auditor / Reality Checker"
+    group: shared
+    executor: cross
+    network: false
+    gpu: false
+    refs: ["msitarzewski/agency-agents", "obra/superpowers"]
+    steps: ["R.acceptance", "S.acceptance", "E.acceptance"]
+  - id: C03
+    name: "交付管理员"
+    en: "Delivery Manager"
+    group: shared
+    executor: local
+    network: false
+    gpu: false
+    refs: ["googleapis/release-please"]
+    steps: ["R.package", "S.package", "E.package"]
+  - id: C04
+    name: "交叉校正官"
+    en: "Cross-Model Fixer & Diagnostician"
+    group: shared
+    executor: cross
+    network: false
+    gpu: false
+    refs: ["OpenBMB/ChatDev", "obra/superpowers", "SakanaAI/AI-Scientist-v2"]
+    steps: []
+  - id: B01
+    name: "产品定位与品牌"
+    en: "Brand & Positioning Strategist"
+    group: business
+    executor: claude
+    network: true
+    gpu: false
+    refs: ["msitarzewski/agency-agents", "contains-studio/agents"]
+    steps: ["S.positioning", "E.positioning"]
+  - id: B02
+    name: "内容营销"
+    en: "Content Creator"
+    group: business
+    executor: claude
+    network: false
+    gpu: false
+    refs: ["msitarzewski/agency-agents", "contains-studio/agents"]
+    steps: ["R.copy", "S.copy", "E.copy"]
+  - id: B03
+    name: "渠道与增长"
+    en: "Growth & Channel Strategist"
+    group: business
+    executor: claude
+    network: true
+    gpu: false
+    refs: ["contains-studio/agents", "msitarzewski/agency-agents"]
+    steps: ["R.channels", "S.channels", "E.channels"]
+  - id: B04
+    name: "发布经理"
+    en: "Launch Manager / Project Shipper"
+    group: business
+    executor: claude
+    network: false
+    gpu: false
+    refs: ["contains-studio/agents", "googleapis/release-please"]
+    steps: ["R.launch", "S.launch", "E.launch"]
+  - id: B05
+    name: "数据分析"
+    en: "Analytics Reporter"
+    group: business
+    executor: codex
+    network: false
+    gpu: false
+    refs: ["contains-studio/agents", "msitarzewski/agency-agents"]
+    steps: ["R.metrics", "S.metrics", "E.metrics"]
+  - id: B06
+    name: "网站与开源发布编辑"
+    en: "Site & Open-Source Publisher"
+    group: business
+    executor: claude
+    network: true
+    gpu: false
+    refs: ["msitarzewski/agency-agents", "googleapis/release-please"]
+    steps: ["R.site", "S.site", "E.site"]
+  - id: R01
+    name: "首席研究员"
+    en: "Principal Investigator"
+    group: R
+    executor: claude
+    network: true
+    gpu: false
+    refs: ["SamuelSchmidgall/AgentLaboratory", "SakanaAI/AI-Scientist-v2"]
+    steps: ["R.direction", "R.protocol"]
+  - id: R02
+    name: "文献综述员"
+    en: "Literature Reviewer"
+    group: R
+    executor: claude
+    network: true
+    gpu: false
+    refs: ["stanford-oval/storm", "langchain-ai/open_deep_research", "SamuelSchmidgall/AgentLaboratory"]
+    steps: ["R.literature"]
+  - id: R03
+    name: "数据工程师"
+    en: "Data Engineer"
+    group: R
+    executor: codex
+    network: true
+    gpu: false
+    refs: ["Technion-Kishony-lab/data-to-paper"]
+    steps: ["R.sources", "R.data"]
+  - id: R04
+    name: "实验工程师"
+    en: "Experiment Engineer"
+    group: R
+    executor: codex
+    network: false
+    gpu: true
+    refs: ["SakanaAI/AI-Scientist-v2", "SamuelSchmidgall/AgentLaboratory"]
+    steps: ["R.experiment"]
+  - id: R05
+    name: "分析与可视化"
+    en: "Statistician & Figure Designer"
+    group: R
+    executor: codex
+    network: false
+    gpu: false
+    refs: ["SakanaAI/AI-Scientist-v2", "Technion-Kishony-lab/data-to-paper"]
+    steps: ["R.analysis"]
+  - id: R06
+    name: "论文作者"
+    en: "Paper Writer"
+    group: R
+    executor: claude
+    network: false
+    gpu: false
+    refs: ["SamuelSchmidgall/AgentLaboratory", "SakanaAI/AI-Scientist-v2", "stanford-oval/storm"]
+    steps: ["R.manuscript"]
+  - id: R07
+    name: "引文与事实核查"
+    en: "Citation & Claim Auditor"
+    group: R
+    executor: claude
+    network: true
+    gpu: false
+    refs: ["Technion-Kishony-lab/data-to-paper"]
+    steps: ["R.citations"]
+  - id: R08
+    name: "审稿委员会"
+    en: "Automated Peer Reviewers"
+    group: R
+    executor: cross
+    network: false
+    gpu: false
+    refs: ["SakanaAI/AI-Scientist-v2", "HKUDS/AI-Researcher"]
+    steps: ["R.peer_review"]
+  - id: R09
+    name: "复现审计员"
+    en: "Reproducibility Auditor"
+    group: R
+    executor: cross
+    network: false
+    gpu: true
+    refs: ["Technion-Kishony-lab/data-to-paper", "SakanaAI/AI-Scientist-v2"]
+    steps: ["R.reproduce"]
+  - id: R10
+    name: "投稿编辑"
+    en: "Submission Editor"
+    group: R
+    executor: claude
+    network: false
+    gpu: false
+    refs: ["SamuelSchmidgall/AgentLaboratory"]
+    steps: ["R.submission"]
+  - id: S01
+    name: "产品经理"
+    en: "Product Manager"
+    group: S
+    executor: claude
+    network: true
+    gpu: false
+    refs: ["FoundationAgents/MetaGPT", "bmad-code-org/BMAD-METHOD"]
+    steps: ["S.prd"]
+  - id: S02
+    name: "系统架构师"
+    en: "Architect"
+    group: S
+    executor: claude
+    network: true
+    gpu: false
+    refs: ["FoundationAgents/MetaGPT", "bmad-code-org/BMAD-METHOD"]
+    steps: ["S.architecture"]
+  - id: S03
+    name: "UI/UX 设计师"
+    en: "UI/UX Designer"
+    group: S
+    executor: claude
+    network: false
+    gpu: false
+    refs: ["OpenBMB/ChatDev", "bmad-code-org/BMAD-METHOD"]
+    steps: ["S.ux"]
+  - id: S04
+    name: "项目经理"
+    en: "Project Manager / Scrum Master"
+    group: S
+    executor: claude
+    network: false
+    gpu: false
+    refs: ["FoundationAgents/MetaGPT", "bmad-code-org/BMAD-METHOD"]
+    steps: ["S.tasks"]
+  - id: S05
+    name: "开发工程师"
+    en: "Software Engineer"
+    group: S
+    executor: codex
+    network: true
+    gpu: false
+    refs: ["FoundationAgents/MetaGPT", "OpenBMB/ChatDev", "bmad-code-org/BMAD-METHOD"]
+    steps: ["S.develop"]
+  - id: S06
+    name: "测试工程师"
+    en: "QA Engineer"
+    group: S
+    executor: claude
+    network: true
+    gpu: false
+    refs: ["OpenBMB/ChatDev", "bmad-code-org/BMAD-METHOD", "obra/superpowers"]
+    steps: ["S.test_design", "S.test"]
+  - id: S07
+    name: "代码审查员"
+    en: "Code Reviewer"
+    group: S
+    executor: cross
+    network: false
+    gpu: false
+    refs: ["OpenBMB/ChatDev", "FoundationAgents/MetaGPT"]
+    steps: ["S.code_review"]
+  - id: S08
+    name: "构建发布工程师"
+    en: "Build & Release Engineer"
+    group: S
+    executor: codex
+    network: true
+    gpu: false
+    refs: ["googleapis/release-please"]
+    steps: ["S.release_build"]
+  - id: S09
+    name: "技术文档工程师"
+    en: "Technical Writer"
+    group: S
+    executor: claude
+    network: false
+    gpu: false
+    refs: ["msitarzewski/agency-agents"]
+    steps: ["S.docs"]
+  - id: E01
+    name: "课程总监"
+    en: "Course Director / Instructional Designer"
+    group: E
+    executor: claude
+    network: true
+    gpu: false
+    refs: ["microsoft/generative-ai-for-beginners", "showlab/Code2Video"]
+    steps: ["E.syllabus"]
+  - id: E02
+    name: "知识研究员"
+    en: "Knowledge Researcher"
+    group: E
+    executor: claude
+    network: true
+    gpu: false
+    refs: ["stanford-oval/storm", "TIGER-AI-Lab/TheoremExplainAgent"]
+    steps: ["E.research"]
+  - id: E03
+    name: "编剧"
+    en: "Screenwriter"
+    group: E
+    executor: claude
+    network: false
+    gpu: false
+    refs: ["HKUDS/ViMax", "HBAI-Ltd/Toonflow-app", "TIGER-AI-Lab/TheoremExplainAgent"]
+    steps: ["E.scripts"]
+  - id: E04
+    name: "分镜导演"
+    en: "Storyboard Director"
+    group: E
+    executor: claude
+    network: false
+    gpu: false
+    refs: ["HKUDS/ViMax", "showlab/Code2Video"]
+    steps: ["E.storyboard"]
+  - id: E05
+    name: "美术设定"
+    en: "Art Director / Continuity"
+    group: E
+    executor: codex
+    network: false
+    gpu: false
+    refs: ["HKUDS/ViMax", "HBAI-Ltd/Toonflow-app"]
+    steps: ["E.art"]
+  - id: E06
+    name: "动画演示工程师"
+    en: "Animation & Demo Engineer"
+    group: E
+    executor: codex
+    network: false
+    gpu: false
+    refs: ["showlab/Code2Video", "TIGER-AI-Lab/TheoremExplainAgent"]
+    steps: ["E.visuals"]
+  - id: E07
+    name: "画面质检"
+    en: "Visual Critic"
+    group: E
+    executor: cross
+    network: false
+    gpu: false
+    refs: ["showlab/Code2Video"]
+    steps: ["E.visual_qc"]
+  - id: E08
+    name: "配音师"
+    en: "Voice Producer"
+    group: E
+    executor: codex
+    network: false
+    gpu: false
+    refs: ["harry0703/MoneyPrinterTurbo"]
+    steps: ["E.voice"]
+  - id: E09
+    name: "剪辑师"
+    en: "Video Editor"
+    group: E
+    executor: codex
+    network: false
+    gpu: false
+    refs: ["harry0703/MoneyPrinterTurbo", "HKUDS/ViMax"]
+    steps: ["E.edit"]
+  - id: E10
+    name: "试学评审"
+    en: "Learner Reviewer"
+    group: E
+    executor: cross
+    network: false
+    gpu: false
+    refs: ["showlab/Code2Video", "TIGER-AI-Lab/TheoremExplainAgent"]
+    steps: ["E.learner_review"]
+  - id: E11
+    name: "短视频编辑"
+    en: "Short-Form Video Editor"
+    group: E
+    executor: codex
+    network: false
+    gpu: false
+    refs: ["harry0703/MoneyPrinterTurbo", "HKUDS/ViMax", "HBAI-Ltd/Toonflow-app"]
+    steps: ["E.shorts"]

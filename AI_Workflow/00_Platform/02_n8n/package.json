@@ -1,0 +1,7 @@
+{
+  "name": "workflow-n8n",
+  "private": true,
+  "dependencies": {
+    "n8n": "2.50.15"
+  }
+}

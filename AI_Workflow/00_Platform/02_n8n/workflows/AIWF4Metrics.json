@@ -1,0 +1,91 @@
+{
+  "id": "AIWF4Metrics",
+  "name": "AIWF · 每日发布效果",
+  "active": false,
+  "nodes": [
+    {
+      "name": "每天 09:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
+      "id": "87be35ad-33b2-570b-8991-13e1ccd88122",
+      "position": [
+        0,
+        240
+      ]
+    },
+    {
+      "name": "同步真实数据与复盘",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8790/metrics",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-AIWF-Token",
+              "value": "{{BRIDGE_TOKEN}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ \"{}\" }}",
+        "options": {
+          "timeout": 7200000
+        }
+      },
+      "id": "c90be48f-2c12-5e82-9625-42f06993217f",
+      "position": [
+        260,
+        240
+      ]
+    },
+    {
+      "id": "4bb7c29d-aa46-5d1c-917a-4a1605b529bb",
+      "name": "说明",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "content": "## 每日发布效果\n核对作品是否真正上线，读取 Socialync 与 GitHub 的数据，并在第 1/7/30/90 天请 B05 写复盘。",
+        "width": 620,
+        "height": 190
+      }
+    }
+  ],
+  "connections": {
+    "每天 09:00": {
+      "main": [
+        [
+          {
+            "node": "同步真实数据与复盘",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Australia/Sydney",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all"
+  }
+}

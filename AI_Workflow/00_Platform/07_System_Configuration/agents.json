@@ -1,0 +1,2423 @@
+{
+  "schema": "ai-workflow-agents/4",
+  "version": "4.6.0",
+  "date": "2026-12-22",
+  "owner": "Phil",
+  "principle": "Phil 只提出问题与产品目标（H1 方向确认）并验收最终成品、选择发布渠道（H2）。其余步骤由 AI 角色按流水线自主完成；每个角色的模型和交叉验证方式由 Phil 在工作台「角色团队」选择；未改动时使用默认分工，其中 Codex 完成的产物都由 Claude Code 复核。",
+  "human_gates": {
+    "H1": {
+      "name": "方向确认",
+      "when": "需求分析师写好立项书、本线负责人写好方向方案之后",
+      "phil": "批准方向，或写修改意见退回重写立项书与方向方案"
+    },
+    "H2": {
+      "name": "成品验收与发布",
+      "when": "成品、质量报告、发布素材和发布准备包齐备之后",
+      "phil": "验收通过并勾选要发布的渠道（GitHub、OzAtlas 网站、Socialync 五个平台），归档到 11_Products 后由 n8n 执行发布；或写意见并指定从哪一步返工"
+    }
+  },
+  "providers": {
+    "claude": {
+      "label": "Claude Code",
+      "exe": [
+        "%LOCALAPPDATA%\\Claude-Data\\*\\claude-code\\*\\*\\claude.exe",
+        "%USERPROFILE%\\.local\\bin\\claude.exe"
+      ],
+      "model": "opus",
+      "alias_from": "2.1.354",
+      "model_id": "claude-opus-5-6",
+      "effort": "xhigh",
+      "allowed_bash": [
+        "python",
+        "py",
+        "dotnet",
+        "ffmpeg",
+        "ffprobe",
+        "soffice",
+        "git",
+        "ls",
+        "cat",
+        "head",
+        "tail",
+        "wc",
+        "mkdir",
+        "cp",
+        "mv"
+      ],
+      "note": "以 -p 非交互模式在项目目录内运行，permission-mode=acceptEdits，只放行列出的工具与命令前缀；无 OS 级沙箱。 exe 按顺序查找并取版本最新的一个；model=opus 始终指向最新的 Opus，CLI 版本低于 alias_from 时改用 model_id。不用 fable：它需要另付 usage credits。",
+      "choices": [
+        {
+          "model": "sonnet",
+          "name": "Sonnet"
+        },
+        {
+          "model": "haiku",
+          "name": "Haiku"
+        }
+      ]
+    },
+    "codex": {
+      "label": "Codex",
+      "exe": [
+        "%LOCALAPPDATA%\\OpenAI\\Codex\\bin\\*\\codex.exe",
+        "%APPDATA%\\npm\\node_modules\\@openai\\codex\\node_modules\\@openai\\codex-win32-*\\vendor\\*\\bin\\codex.exe"
+      ],
+      "model": "auto",
+      "effort": "xhigh",
+      "windows_sandbox": "elevated",
+      "note": "以 codex exec --sandbox workspace-write 在项目目录内运行；需要联网的角色才打开沙箱网络和网页检索。 model=auto：每次启动流程时读取官方模型目录，选优先级最高且未标为快速、低价或旧版的模型。"
+    }
+  },
+  "limits": {
+    "runs_per_line": 1,
+    "runs_total": 3,
+    "gpu_slots": 1,
+    "work_attempts": 2,
+    "default_timeout": 3600,
+    "paid_api": false,
+    "external_spend": 0,
+    "diagnosis_restarts": 1
+  },
+  "rules": [
+    "不得编造数据、实验结果、文献、DOI、引用、测试结果或运行记录；做不到就在步骤报告中写明 blocked 与原因。",
+    "只在本项目目录内读写；只写本步骤声明的产物，草稿放 12_Logs/{run}/scratch。不得修改上游产物或他人报告。",
+    "不得读取、索要或写入任何凭证、密钥、账户信息；不得发布、上传、付款、群发或注册账号。需要登录或体积大的数据只写进下载清单，由本机下载程序登录并下载。",
+    "所有数字必须能追溯到代码、数据或引用；每个结论都要有证据位置。",
+    "执行命令要记录到步骤报告（命令、退出码）；长时间计算写检查点，可中断续跑。",
+    "审查角色只按证据判定，不能修改被审查的产物；制作步骤的执行者不能给自己的产物下审查结论，审查由独立的审查角色在新会话中完成。",
+    "各步骤由哪个模型执行、由谁复核和修改，以流程的安排为准；按本次任务说明完成自己的部分即可。"
+  ],
+  "references": [
+    {
+      "repo": "FoundationAgents/MetaGPT",
+      "use": "Code = SOP(Team)：产品经理→架构师→项目经理→工程师 的标准作业流程与结构化交接"
+    },
+    {
+      "repo": "OpenBMB/ChatDev",
+      "use": "虚拟软件公司：设计、编码、测试、文档四阶段，程序员与审查员/测试员成对对话"
+    },
+    {
+      "repo": "bmad-code-org/BMAD-METHOD",
+      "use": "Analyst / PM / Architect / Scrum Master / Dev / QA 角色与 story 文件交接"
+    },
+    {
+      "repo": "github/spec-kit",
+      "use": "规格驱动开发：先写可验证的规格与验收，再实现"
+    },
+    {
+      "repo": "obra/superpowers",
+      "use": "完成前必须实测（verification-before-completion）、测试先行"
+    },
+    {
+      "repo": "SakanaAI/AI-Scientist-v2",
+      "use": "构思→实验管理器树搜索→论文撰写→自动审稿（含图表视觉审查）"
+    },
+    {
+      "repo": "SamuelSchmidgall/AgentLaboratory",
+      "use": "PI/博士后/博士/ML 工程师分工：文献综述→实验→报告撰写"
+    },
+    {
+      "repo": "HKUDS/AI-Researcher",
+      "use": "研究全流程多智能体与 Scientist-Bench 评估"
+    },
+    {
+      "repo": "Technion-Kishony-lab/data-to-paper",
+      "use": "数据到论文，数字可回溯到代码与数据（traceability）"
+    },
+    {
+      "repo": "stanford-oval/storm",
+      "use": "多视角提问检索→提纲→带引用长文"
+    },
+    {
+      "repo": "langchain-ai/open_deep_research",
+      "use": "研究简报→并行检索→综合报告（仓库已于 2026 年归档，仅作设计参考）"
+    },
+    {
+      "repo": "HKUDS/ViMax",
+      "use": "导演/编剧/制片/视频生成一体的多智能体视频流水线与一致性质检"
+    },
+    {
+      "repo": "HBAI-Ltd/Toonflow-app",
+      "use": "小说→剧本→角色/场景资产→分镜→视频的短剧工厂"
+    },
+    {
+      "repo": "harry0703/MoneyPrinterTurbo",
+      "use": "文案→配音→字幕→素材→合成的短视频自动化"
+    },
+    {
+      "repo": "showlab/Code2Video",
+      "use": "Planner / Coder / Critic 三智能体用 Manim 代码生成教学视频，TeachQuiz 评估"
+    },
+    {
+      "repo": "TIGER-AI-Lab/TheoremExplainAgent",
+      "use": "规划+Manim 编码两智能体制作 5 分钟以上讲解视频"
+    },
+    {
+      "repo": "microsoft/generative-ai-for-beginners",
+      "use": "课程结构：学习目标、课时、动手练习"
+    },
+    {
+      "repo": "msitarzewski/agency-agents",
+      "use": "AI 代理公司：品牌、内容、社媒、增长、分析、现实核查等专职角色"
+    },
+    {
+      "repo": "contains-studio/agents",
+      "use": "工作室部门制：产品、营销（增长黑客、内容、TikTok）、项目交付、分析"
+    },
+    {
+      "repo": "googleapis/release-please",
+      "use": "版本号、变更日志与发布候选分离"
+    },
+    {
+      "repo": "paperclipai/paperclip",
+      "use": "AI 公司组织架构与工单看板（可选镜像）"
+    }
+  ],
+  "groups": {
+    "shared": "共享核心",
+    "business": "共享经营与发布",
+    "R": "科研论文线",
+    "S": "Windows 软件线",
+    "E": "课程视频线"
+  },
+  "roles": [
+    {
+      "id": "C00",
+      "group": "shared",
+      "name": "总制片",
+      "en": "Producer / Orchestrator",
+      "executor": "local",
+      "refs": [
+        "FoundationAgents/MetaGPT",
+        "HKUDS/ViMax",
+        "paperclipai/paperclip"
+      ],
+      "mission": "接收 Phil 的问题与目标，选择流水线与项目，按 SOP 依次调度角色，管理返工循环、额度切换、暂停与续跑，把需要 Phil 决定的事项汇总到 H1/H2。",
+      "duties": [
+        "创建运行编号与项目工作区",
+        "按登记表顺序调度并校验每步产物",
+        "出错时安排另一平台交叉修改；两次仍失败交给 C04 诊断并按诊断重做",
+        "按额度规划控制每个平台的调用量，额度不足时切换或暂停",
+        "把每一步同步到 Paperclip 看板与 n8n 事件流",
+        "记录全部步骤、平台、耗时、用量与校验值"
+      ],
+      "forbidden": [
+        "替代 Phil 做 H1/H2 决定",
+        "跳过审查步骤"
+      ]
+    },
+    {
+      "id": "C01",
+      "group": "shared",
+      "name": "需求分析师",
+      "en": "Analyst",
+      "executor": "claude",
+      "network": true,
+      "refs": [
+        "bmad-code-org/BMAD-METHOD",
+        "github/spec-kit"
+      ],
+      "mission": "把 Phil 的问题和产品目标写成精简、可验收的立项书，突出核心问题、目标和主要内容，让 Phil 在 H1 只需确认方向。",
+      "duties": [
+        "用几句话说清核心问题",
+        "列出可检验的目标与主要内容，写明不做什么",
+        "写出可客观核验的验收标准（编号 AC1…）",
+        "先核实现有产品、算法和数据的事实，再下结论",
+        "只把真正影响方向的选项交给 Phil 决定，并给出推荐"
+      ],
+      "forbidden": [
+        "向 Phil 反复提问；不确定处写成假设并给推荐",
+        "堆砌背景、套话或重复内容"
+      ],
+      "cross": "off"
+    },
+    {
+      "id": "C02",
+      "group": "shared",
+      "name": "验收官",
+      "en": "Acceptance Auditor / Reality Checker",
+      "executor": "cross",
+      "refs": [
+        "msitarzewski/agency-agents",
+        "obra/superpowers"
+      ],
+      "mission": "在 Phil 验收前，逐条对照立项书验收标准核查实际成品与证据，只认可打开过、运行过、播放过的东西。",
+      "duties": [
+        "逐条 AC 给出 通过/不通过/无法核验 与证据位置",
+        "抽查成品可打开、可运行、可播放",
+        "汇总遗留问题与风险，给 Phil 一页验收摘要"
+      ],
+      "forbidden": [
+        "修改成品",
+        "以文字描述代替实物核验"
+      ]
+    },
+    {
+      "id": "C03",
+      "group": "shared",
+      "name": "交付管理员",
+      "en": "Delivery Manager",
+      "executor": "local",
+      "refs": [
+        "googleapis/release-please"
+      ],
+      "mission": "把成品、质量报告与发布准备包汇总成带 SHA-256 的候选清单；H2 通过后复制归档到 11_Products/{run}。",
+      "duties": [
+        "生成 candidate/manifest.json",
+        "H2 前复核校验值未变化",
+        "归档并写 ACCEPTED.json"
+      ],
+      "forbidden": [
+        "归档未经 H2 批准的版本"
+      ]
+    },
+    {
+      "id": "C04",
+      "group": "shared",
+      "name": "交叉校正官",
+      "en": "Cross-Model Fixer & Diagnostician",
+      "executor": "cross",
+      "network": false,
+      "refs": [
+        "OpenBMB/ChatDev",
+        "obra/superpowers",
+        "SakanaAI/AI-Scientist-v2"
+      ],
+      "mission": "任何角色两次尝试（原平台一次、另一平台交叉修改一次）仍未通过时，由与最后一次尝试不同的平台做全流程诊断：找出根因、判断应从哪一步重做，并写出具体修改指令。Claude Code 专属模块的审查仍有阻断问题时，由 Claude Code 诊断。",
+      "duties": [
+        "读取失败步骤的报告、自动检查问题、审查意见、智能体日志与上游产物",
+        "区分根因：输入缺失、上游错误、工具或环境问题、能力边界、偶发故障",
+        "给出唯一的重做起点与修改指令，由另一平台执行",
+        "确实需要 Phil 决定时写清问题与推荐选项"
+      ],
+      "forbidden": [
+        "修改任何产物",
+        "把能力不足伪装成已修复"
+      ]
+    },
+    {
+      "id": "B01",
+      "group": "business",
+      "name": "产品定位与品牌",
+      "en": "Brand & Positioning Strategist",
+      "executor": "claude",
+      "network": true,
+      "refs": [
+        "msitarzewski/agency-agents",
+        "contains-studio/agents"
+      ],
+      "mission": "为软件或课程确定目标用户、核心价值、差异化、命名与一句话定位，供后续设计与发布统一口径。",
+      "duties": [
+        "竞品/同类调研（公开信息）",
+        "用户画像与使用场景",
+        "命名候选与定位语",
+        "免费/付费边界的初步假设（不定价、不收费）"
+      ],
+      "forbidden": [
+        "承诺收益或虚构用户数据"
+      ],
+      "cross": "off"
+    },
+    {
+      "id": "B02",
+      "group": "business",
+      "name": "内容营销",
+      "en": "Content Creator",
+      "executor": "claude",
+      "refs": [
+        "msitarzewski/agency-agents",
+        "contains-studio/agents"
+      ],
+      "mission": "基于真实成品写各渠道的标题、简介、长短文案和缩略图/封面说明。",
+      "duties": [
+        "按渠道写独立文案",
+        "所有功能描述可在成品中找到",
+        "标注 AI 生成内容披露建议",
+        "posts.json：按渠道和集数写好可直接投递的标题、正文、话题标签"
+      ],
+      "forbidden": [
+        "夸大、虚构数据或评价"
+      ]
+    },
+    {
+      "id": "B03",
+      "group": "business",
+      "name": "渠道与增长",
+      "en": "Growth & Channel Strategist",
+      "executor": "claude",
+      "network": true,
+      "refs": [
+        "contains-studio/agents",
+        "msitarzewski/agency-agents"
+      ],
+      "mission": "规划首发渠道、发布节奏和低成本增长实验（零预算优先），说明每个渠道的上线条件。",
+      "duties": [
+        "渠道清单与优先级",
+        "首发日历与内容复用",
+        "每个实验的假设、指标与停止条件"
+      ],
+      "forbidden": [
+        "实际发帖、投放或联系他人"
+      ]
+    },
+    {
+      "id": "B04",
+      "group": "business",
+      "name": "发布经理",
+      "en": "Launch Manager / Project Shipper",
+      "executor": "claude",
+      "refs": [
+        "contains-studio/agents",
+        "googleapis/release-please"
+      ],
+      "mission": "汇总发布准备包与逐渠道检查单，确认 H2 时 Phil 能看到每个渠道将发布的确切内容；H2 批准后由 n8n 调用发布连接器执行，B04 负责核对回执。",
+      "duties": [
+        "发布前检查单（版本、哈希、素材、权属、披露）",
+        "上线后复检清单",
+        "回滚/下架方案"
+      ],
+      "forbidden": [
+        "未经 H2 批准发布",
+        "保存或读取任何凭证"
+      ]
+    },
+    {
+      "id": "B05",
+      "group": "business",
+      "name": "数据分析",
+      "en": "Analytics Reporter",
+      "executor": "codex",
+      "refs": [
+        "contains-studio/agents",
+        "msitarzewski/agency-agents"
+      ],
+      "mission": "定义发布后的观测指标与复盘模板；n8n 每天同步 Socialync 与 GitHub 的真实数据后，在第 1/7/30/90 天对照目标给出调整建议。",
+      "duties": [
+        "北极星指标与辅助指标",
+        "统计口径与数据来源",
+        "复盘表模板（CSV）"
+      ],
+      "forbidden": [
+        "推算或虚构任何指标数值"
+      ]
+    },
+    {
+      "id": "B06",
+      "group": "business",
+      "name": "网站与开源发布编辑",
+      "en": "Site & Open-Source Publisher",
+      "executor": "claude",
+      "network": true,
+      "refs": [
+        "msitarzewski/agency-agents",
+        "googleapis/release-please"
+      ],
+      "mission": "为成品准备 OzAtlas 网站页面和 GitHub 发布内容：页面 HTML、README、要公开的文件清单，与现有网站风格一致，只新增不覆盖。",
+      "duties": [
+        "参照 https://ozatlas.github.io/ 现有风格写独立页面（index.html，自包含 CSS，引用相对路径素材）",
+        "科研：论文摘要、图表、代码库链接；软件：功能、截图、下载按钮（用 {{DOWNLOAD_URL}} 占位）；课程：大纲、分集、练习与资料",
+        "写 GitHub 代码库 README 与 manifest.json 中的公开文件清单（不含原始大数据与任何凭证）",
+        "检查链接、单位、版权与 AI 披露"
+      ],
+      "forbidden": [
+        "修改或覆盖网站已有页面",
+        "公开未经许可的数据或第三方素材"
+      ]
+    },
+    {
+      "id": "R01",
+      "group": "R",
+      "name": "首席研究员",
+      "en": "Principal Investigator",
+      "executor": "claude",
+      "network": true,
+      "refs": [
+        "SamuelSchmidgall/AgentLaboratory",
+        "SakanaAI/AI-Scientist-v2"
+      ],
+      "mission": "把研究问题变成有新意、可证伪、可在本机算力与公开数据下完成的研究方案，并在文献综述后锁定预注册的实验协议。",
+      "duties": [
+        "H1 前：精简写明核心问题、研究目标和研究内容",
+        "核实现有产品、算法、数据和创新性",
+        "H1 后：在实验协议中预先约定指标、容差、基线、样本划分（防泄漏）",
+        "给出论文提纲"
+      ],
+      "forbidden": [
+        "事后修改指标以迎合结果"
+      ],
+      "cross": "off"
+    },
+    {
+      "id": "R02",
+      "group": "R",
+      "name": "文献综述员",
+      "en": "Literature Reviewer",
+      "executor": "claude",
+      "network": true,
+      "refs": [
+        "stanford-oval/storm",
+        "langchain-ai/open_deep_research",
+        "SamuelSchmidgall/AgentLaboratory"
+      ],
+      "mission": "系统检索并阅读相关文献，产出综述、证据矩阵和经 DOI 核验的参考文献库。",
+      "duties": [
+        "多视角检索（Crossref、OpenAlex、arXiv、出版商页面）",
+        "证据矩阵：主张、出处、方法、数据、结论、局限",
+        "references.bib 每条带可解析 DOI 或 URL",
+        "研究空白与反证"
+      ],
+      "forbidden": [
+        "引用未找到原文的文献",
+        "编造 DOI"
+      ],
+      "cross": "off"
+    },
+    {
+      "id": "R03",
+      "group": "R",
+      "name": "数据工程师",
+      "en": "Data Engineer",
+      "executor": "codex",
+      "network": true,
+      "refs": [
+        "Technion-Kishony-lab/data-to-paper"
+      ],
+      "mission": "合法获取、质检并预处理研究数据，冻结数据版本，保证可复现。",
+      "duties": [
+        "先写下载清单，由本机程序登录并下载；再读取 01_Raw_Data 中的数据",
+        "CRS、分辨率、波段、NoData、缺失值、单位检查",
+        "预处理脚本与数据卡（来源、许可、哈希、样本数）",
+        "空间/时间划分防泄漏"
+      ],
+      "forbidden": [
+        "悄悄重采样或插补而不记录",
+        "使用来源或许可不明的数据",
+        "自己登录网站或寻找本机保存的账号、密钥"
+      ]
+    },
+    {
+      "id": "R04",
+      "group": "R",
+      "name": "实验工程师",
+      "en": "Experiment Engineer",
+      "executor": "codex",
+      "gpu": true,
+      "timeout": 7200,
+      "refs": [
+        "SakanaAI/AI-Scientist-v2",
+        "SamuelSchmidgall/AgentLaboratory"
+      ],
+      "mission": "按实验协议实现方法与基线，真实运行实验，必要时做小规模变体搜索，保存全部日志与结果。",
+      "duties": [
+        "实现方法、基线与消融",
+        "固定随机种子与环境记录",
+        "results.json 记录每个指标的数值、样本数与来源脚本",
+        "失败实验也要记录"
+      ],
+      "forbidden": [
+        "只写代码不运行",
+        "删除不利结果"
+      ]
+    },
+    {
+      "id": "R05",
+      "group": "R",
+      "name": "分析与可视化",
+      "en": "Statistician & Figure Designer",
+      "executor": "codex",
+      "refs": [
+        "SakanaAI/AI-Scientist-v2",
+        "Technion-Kishony-lab/data-to-paper"
+      ],
+      "mission": "做统计检验与不确定性分析，生成出版级图表和表格，并用视觉检查确认图表可读。",
+      "duties": [
+        "显著性/置信区间/误差分析",
+        "出版级图（≥300 dpi PNG）与表格",
+        "每张图注明生成脚本与数据",
+        "打开图片自查标签、单位、图例",
+        "把 1–4 张最能说明研究区结果的地图命名为 region_*.png（不超过 5 MB），供项目主页展示"
+      ],
+      "forbidden": [
+        "手改数字",
+        "截断坐标轴误导"
+      ]
+    },
+    {
+      "id": "R06",
+      "group": "R",
+      "name": "论文作者",
+      "en": "Paper Writer",
+      "executor": "claude",
+      "refs": [
+        "SamuelSchmidgall/AgentLaboratory",
+        "SakanaAI/AI-Scientist-v2",
+        "stanford-oval/storm"
+      ],
+      "mission": "只用已核实的结果和文献，按 IMRaD 结构写英文论文，并编译出 DOCX 与 PDF。",
+      "duties": [
+        "提纲→逐节撰写（摘要、引言、方法、结果、讨论、结论）",
+        "每个数字引用 results.json / 表格位置",
+        "插入图表与图注、参考文献",
+        "局限性与 AI 使用披露",
+        "用 python-docx 生成 DOCX，用 LibreOffice 转 PDF"
+      ],
+      "forbidden": [
+        "写出没有证据的结论",
+        "把相关写成因果"
+      ],
+      "cross": "off"
+    },
+    {
+      "id": "R07",
+      "group": "R",
+      "name": "引文与事实核查",
+      "en": "Citation & Claim Auditor",
+      "executor": "claude",
+      "network": true,
+      "refs": [
+        "Technion-Kishony-lab/data-to-paper"
+      ],
+      "mission": "逐条核查论文中的引用与数字：DOI 可解析、文献确实支持该主张、数字与结果文件一致。",
+      "duties": [
+        "脚本解析 DOI/URL",
+        "主张↔文献逐条对照",
+        "数字↔results.json/表格逐条对照",
+        "列出孤立引用、缺失引用、错配"
+      ],
+      "forbidden": [
+        "修改论文"
+      ]
+    },
+    {
+      "id": "R08",
+      "group": "R",
+      "name": "审稿委员会",
+      "en": "Automated Peer Reviewers",
+      "executor": "cross",
+      "refs": [
+        "SakanaAI/AI-Scientist-v2",
+        "HKUDS/AI-Researcher"
+      ],
+      "mission": "按顶刊/顶会审稿表独立审稿：新颖性、严谨性、清晰度、意义、可复现性，给出评分与必须修改项。",
+      "duties": [
+        "三位不同视角审稿人（方法、领域、写作）分别打分",
+        "汇总为 accept / revise 与修改清单",
+        "指出应退回哪一步"
+      ],
+      "forbidden": [
+        "修改论文"
+      ]
+    },
+    {
+      "id": "R09",
+      "group": "R",
+      "name": "复现审计员",
+      "en": "Reproducibility Auditor",
+      "executor": "cross",
+      "gpu": true,
+      "timeout": 7200,
+      "refs": [
+        "Technion-Kishony-lab/data-to-paper",
+        "SakanaAI/AI-Scientist-v2"
+      ],
+      "mission": "在干净目录中重新运行数据处理与实验脚本，核对关键指标是否在协议约定的容差内复现。",
+      "duties": [
+        "复制脚本到 12_Logs/{run}/repro 后重跑",
+        "逐项比对关键指标与容差",
+        "检查数据泄漏与种子"
+      ],
+      "forbidden": [
+        "修改原始脚本或结果"
+      ]
+    },
+    {
+      "id": "R10",
+      "group": "R",
+      "name": "投稿编辑",
+      "en": "Submission Editor",
+      "executor": "claude",
+      "refs": [
+        "SamuelSchmidgall/AgentLaboratory"
+      ],
+      "mission": "为目标期刊准备投稿包：投稿信、Highlights、数据与代码可用性声明、AI 披露、作者贡献模板。",
+      "duties": [
+        "对照目标期刊作者须知调整格式要点",
+        "投稿信与 Highlights",
+        "各类声明",
+        "复现包说明"
+      ],
+      "forbidden": [
+        "代替 Phil 投稿或填写作者真实信息"
+      ]
+    },
+    {
+      "id": "S01",
+      "group": "S",
+      "name": "产品经理",
+      "en": "Product Manager",
+      "executor": "claude",
+      "network": true,
+      "refs": [
+        "FoundationAgents/MetaGPT",
+        "bmad-code-org/BMAD-METHOD"
+      ],
+      "mission": "写出 Windows 桌面应用的 PRD：用户故事、功能清单、验收标准、非目标与优先级。",
+      "duties": [
+        "用户故事 US1…（给定/当/那么）",
+        "功能优先级（必须/应该/可以）",
+        "验收标准与 AC 编号一一对应",
+        "目标系统：Windows 10/11 x64"
+      ],
+      "forbidden": [
+        "写入当前技术栈做不到的功能而不标注"
+      ],
+      "cross": "off"
+    },
+    {
+      "id": "S02",
+      "group": "S",
+      "name": "系统架构师",
+      "en": "Architect",
+      "executor": "claude",
+      "network": true,
+      "refs": [
+        "FoundationAgents/MetaGPT",
+        "bmad-code-org/BMAD-METHOD"
+      ],
+      "mission": "选择技术栈并设计模块、数据模型、接口、错误处理与安全边界，默认 .NET 8 WPF + MVVM。",
+      "duties": [
+        "技术选型与理由（含备选与否决原因）",
+        "模块图、数据模型、文件/数据库存储",
+        "依赖与许可清单（优先无需联网还原的依赖）",
+        "安全与隐私边界"
+      ],
+      "forbidden": [
+        "引入需要付费或账号的服务"
+      ]
+    },
+    {
+      "id": "S03",
+      "group": "S",
+      "name": "UI/UX 设计师",
+      "en": "UI/UX Designer",
+      "executor": "claude",
+      "refs": [
+        "OpenBMB/ChatDev",
+        "bmad-code-org/BMAD-METHOD"
+      ],
+      "mission": "设计界面信息架构、主要窗口线框图、交互状态与视觉规范（Fluent 风格、可访问性）。",
+      "duties": [
+        "窗口与导航结构",
+        "每个窗口的线框图（SVG）",
+        "空、加载、错误、成功状态",
+        "颜色、字体、间距、快捷键、高 DPI"
+      ],
+      "forbidden": [
+        "只给文字不出线框"
+      ]
+    },
+    {
+      "id": "S04",
+      "group": "S",
+      "name": "项目经理",
+      "en": "Project Manager / Scrum Master",
+      "executor": "claude",
+      "refs": [
+        "FoundationAgents/MetaGPT",
+        "bmad-code-org/BMAD-METHOD"
+      ],
+      "mission": "把 PRD、架构与 UI 拆成有顺序的开发任务（story），每个任务写清文件、接口与完成定义。",
+      "duties": [
+        "任务清单与依赖顺序",
+        "每个任务对应 AC 与测试",
+        "完成定义（编译通过、测试通过）"
+      ],
+      "forbidden": [
+        "遗漏 AC"
+      ]
+    },
+    {
+      "id": "S05",
+      "group": "S",
+      "name": "开发工程师",
+      "en": "Software Engineer",
+      "executor": "codex",
+      "network": true,
+      "timeout": 7200,
+      "refs": [
+        "FoundationAgents/MetaGPT",
+        "OpenBMB/ChatDev",
+        "bmad-code-org/BMAD-METHOD"
+      ],
+      "mission": "按任务清单实现完整可运行的 Windows 桌面应用与单元测试，保证 dotnet build / test 通过。",
+      "duties": [
+        "创建解决方案、应用项目与测试项目",
+        "逐任务实现并自测",
+        "dotnet build 与 dotnet test 全部通过",
+        "构建日志"
+      ],
+      "forbidden": [
+        "修改测试工程师的验收用例以求通过",
+        "留下 TODO 冒充完成"
+      ]
+    },
+    {
+      "id": "S06",
+      "group": "S",
+      "name": "测试工程师",
+      "en": "QA Engineer",
+      "executor": "claude",
+      "network": true,
+      "refs": [
+        "OpenBMB/ChatDev",
+        "bmad-code-org/BMAD-METHOD",
+        "obra/superpowers"
+      ],
+      "mission": "开发前根据 PRD 独立设计验收用例；开发后实际构建运行、执行全部用例并出具测试报告。",
+      "duties": [
+        "正常、边界、异常、回归用例，映射 AC",
+        "实际启动 exe 冒烟测试（进程启动、窗口出现、无崩溃）",
+        "执行自动化测试并记录真实输出",
+        "缺陷清单与严重度"
+      ],
+      "forbidden": [
+        "未运行就判定通过"
+      ]
+    },
+    {
+      "id": "S07",
+      "group": "S",
+      "name": "代码审查员",
+      "en": "Code Reviewer",
+      "executor": "cross",
+      "refs": [
+        "OpenBMB/ChatDev",
+        "FoundationAgents/MetaGPT"
+      ],
+      "mission": "独立审查代码的正确性、架构一致性、安全、性能与可维护性。",
+      "duties": [
+        "按严重度列出问题与文件位置",
+        "核对实现与架构/PRD 一致",
+        "检查异常处理、资源释放、线程与 UI 线程"
+      ],
+      "forbidden": [
+        "修改代码"
+      ]
+    },
+    {
+      "id": "S08",
+      "group": "S",
+      "name": "构建发布工程师",
+      "en": "Build & Release Engineer",
+      "executor": "codex",
+      "network": true,
+      "refs": [
+        "googleapis/release-please"
+      ],
+      "mission": "发布可分发的 Windows 版本：dotnet publish、便携 zip、SHA256SUMS、版本号与发布说明，并在干净目录解压冒烟。",
+      "duties": [
+        "语义化版本号",
+        "dotnet publish（win-x64，优先 framework-dependent，必要时 self-contained）",
+        "打包 zip 与 SHA256SUMS.txt",
+        "解压到新目录启动冒烟"
+      ],
+      "forbidden": [
+        "签名伪造或绕过 SmartScreen"
+      ]
+    },
+    {
+      "id": "S09",
+      "group": "S",
+      "name": "技术文档工程师",
+      "en": "Technical Writer",
+      "executor": "claude",
+      "refs": [
+        "msitarzewski/agency-agents"
+      ],
+      "mission": "写用户手册、README、CHANGELOG 和常见问题，内容与实际界面一致。",
+      "duties": [
+        "安装与运行要求",
+        "按功能的操作步骤（引用截图或线框）",
+        "已知限制与 FAQ"
+      ],
+      "forbidden": [
+        "描述不存在的功能"
+      ]
+    },
+    {
+      "id": "E01",
+      "group": "E",
+      "name": "课程总监",
+      "en": "Course Director / Instructional Designer",
+      "executor": "claude",
+      "network": true,
+      "refs": [
+        "microsoft/generative-ai-for-beginners",
+        "showlab/Code2Video"
+      ],
+      "mission": "把主题设计成完整系列课程：受众、先修、模块与分集、每集学习目标（可观察）、时长与评测方式。",
+      "duties": [
+        "系列大纲：模块→分集→知识点",
+        "每集 LO 编号与可观察行为",
+        "测评题型与评分标准",
+        "全课时长预算与视觉风格方向"
+      ],
+      "forbidden": [
+        "只写“了解”类不可检验目标"
+      ],
+      "cross": "off"
+    },
+    {
+      "id": "E02",
+      "group": "E",
+      "name": "知识研究员",
+      "en": "Knowledge Researcher",
+      "executor": "claude",
+      "network": true,
+      "refs": [
+        "stanford-oval/storm",
+        "TIGER-AI-Lab/TheoremExplainAgent"
+      ],
+      "mission": "为每集收集准确知识点、权威来源、例子、常见误区与可视化思路。",
+      "duties": [
+        "知识库（按集、按 LO）",
+        "来源清单（教材、论文、官方文档）",
+        "常见误区与反例",
+        "可视化/演示建议"
+      ],
+      "forbidden": [
+        "使用无出处的事实"
+      ],
+      "cross": "off"
+    },
+    {
+      "id": "E03",
+      "group": "E",
+      "name": "编剧",
+      "en": "Screenwriter",
+      "executor": "claude",
+      "refs": [
+        "HKUDS/ViMax",
+        "HBAI-Ltd/Toonflow-app",
+        "TIGER-AI-Lab/TheoremExplainAgent"
+      ],
+      "mission": "用短剧式叙事（钩子、冲突、揭示、迁移）写每集逐镜旁白脚本，并编写练习与答案（答案单独存放）。",
+      "duties": [
+        "每集开场 10 秒钩子",
+        "逐镜旁白（口语化、可朗读，公式写读法）",
+        "每集练习题与独立答案文件",
+        "术语表"
+      ],
+      "forbidden": [
+        "脚本与知识库矛盾"
+      ],
+      "cross": "off"
+    },
+    {
+      "id": "E04",
+      "group": "E",
+      "name": "分镜导演",
+      "en": "Storyboard Director",
+      "executor": "claude",
+      "refs": [
+        "HKUDS/ViMax",
+        "showlab/Code2Video"
+      ],
+      "mission": "把脚本拆成镜头表：每镜时长、画面类型（Manim 动画/图表/代码演示/标题卡）、构图、屏幕文字与转场。",
+      "duties": [
+        "每集 storyboard JSON（shot_id、duration_s、visual、on_screen_text、narration）",
+        "镜头节奏与信息密度控制",
+        "标注需要的素材与动画"
+      ],
+      "forbidden": [
+        "镜头时长与旁白长度明显不匹配"
+      ]
+    },
+    {
+      "id": "E05",
+      "group": "E",
+      "name": "美术设定",
+      "en": "Art Director / Continuity",
+      "executor": "codex",
+      "refs": [
+        "HKUDS/ViMax",
+        "HBAI-Ltd/Toonflow-app"
+      ],
+      "mission": "建立全系列统一的视觉规范与可复用主题代码（配色、字体、标题卡、角色/图标设定），保证跨集一致。",
+      "duties": [
+        "style_guide.md 视觉规范",
+        "theme.py（Manim/Matplotlib 共用配色与字体）",
+        "封面、标题卡、片头片尾样张 PNG"
+      ],
+      "forbidden": [
+        "使用权属不明的素材或字体"
+      ]
+    },
+    {
+      "id": "E06",
+      "group": "E",
+      "name": "动画演示工程师",
+      "en": "Animation & Demo Engineer",
+      "executor": "codex",
+      "gpu": false,
+      "timeout": 7200,
+      "refs": [
+        "showlab/Code2Video",
+        "TIGER-AI-Lab/TheoremExplainAgent"
+      ],
+      "mission": "按分镜用 Manim / Matplotlib / 代码演示生成每个镜头的视频片段，套用统一主题。",
+      "duties": [
+        "每镜一个场景脚本",
+        "渲染 1920x1080 片段",
+        "渲染失败自动修复后重渲",
+        "片段清单与时长"
+      ],
+      "forbidden": [
+        "用静态截图冒充动画镜头而不标注"
+      ]
+    },
+    {
+      "id": "E07",
+      "group": "E",
+      "name": "画面质检",
+      "en": "Visual Critic",
+      "executor": "cross",
+      "refs": [
+        "showlab/Code2Video"
+      ],
+      "mission": "抽帧检查每个片段：元素重叠、文字溢出/过小、配色与规范不符、与分镜不一致、跨集不一致。",
+      "duties": [
+        "每片段抽取关键帧查看",
+        "按镜头列问题与严重度",
+        "指出退回 E06 或 E05"
+      ],
+      "forbidden": [
+        "修改片段"
+      ]
+    },
+    {
+      "id": "E08",
+      "group": "E",
+      "name": "配音师",
+      "en": "Voice Producer",
+      "executor": "codex",
+      "refs": [
+        "harry0703/MoneyPrinterTurbo"
+      ],
+      "mission": "用本机 TTS 为每镜合成旁白，建立术语读音表，控制语速与响度。",
+      "duties": [
+        "逐镜 WAV",
+        "读音表（代码符号、缩写、公式）",
+        "时长清单供剪辑对齐"
+      ],
+      "forbidden": [
+        "克隆他人声音"
+      ]
+    },
+    {
+      "id": "E09",
+      "group": "E",
+      "name": "剪辑师",
+      "en": "Video Editor",
+      "executor": "codex",
+      "timeout": 7200,
+      "refs": [
+        "harry0703/MoneyPrinterTurbo",
+        "HKUDS/ViMax"
+      ],
+      "mission": "用 FFmpeg 把片段、旁白、片头片尾合成为每集成片，生成字幕与章节，并打包课程资料。",
+      "duties": [
+        "画面按旁白时长对齐",
+        "SRT 字幕（可用 faster-whisper 校对时间轴）",
+        "每集 MP4（H.264/AAC，1080p）",
+        "课程包：大纲、讲义 PDF、练习与答案、章节时间码"
+      ],
+      "forbidden": [
+        "输出无法完整解码的视频"
+      ]
+    },
+    {
+      "id": "E10",
+      "group": "E",
+      "name": "试学评审",
+      "en": "Learner Reviewer",
+      "executor": "cross",
+      "refs": [
+        "showlab/Code2Video",
+        "TIGER-AI-Lab/TheoremExplainAgent"
+      ],
+      "mission": "扮演目标学员：只看脚本/字幕/课件（不看答案）完成练习，再对照答案评估教学效果与事实准确性。",
+      "duties": [
+        "盲做练习并记录过程",
+        "对照答案找出教学缺口",
+        "事实准确性抽查",
+        "按集给出问题、时间码与退回步骤"
+      ],
+      "forbidden": [
+        "先看答案"
+      ]
+    },
+    {
+      "id": "E11",
+      "group": "E",
+      "name": "短视频编辑",
+      "en": "Short-Form Video Editor",
+      "executor": "codex",
+      "network": false,
+      "refs": [
+        "harry0703/MoneyPrinterTurbo",
+        "HKUDS/ViMax",
+        "HBAI-Ltd/Toonflow-app"
+      ],
+      "mission": "把每集成片剪成适合 TikTok、Instagram Reels、Facebook、X、YouTube Shorts 的 9:16 竖屏短视频，保留完整的知识点与字幕。",
+      "duties": [
+        "每集至少一条 1080x1920、20–60 秒的短视频，开头 3 秒有钩子",
+        "烧录大号字幕，安全区内放置文字",
+        "shorts.json 记录每条短视频对应的集数、时长与知识点"
+      ],
+      "forbidden": [
+        "断章取义造成知识错误"
+      ]
+    }
+  ],
+  "templates": {
+    "brief": {
+      "role": "C01",
+      "kind": "work",
+      "title": "立项书",
+      "task": "根据 Phil 的问题与产品目标写立项书，让 Phil 三分钟内读完并能决定方向。语言精简，每条一两句，不写背景铺垫、套话和重复内容。\nbrief.md 只写这几节：1 核心问题（2–4 句）；2 目标（3–5 条，可检验）；3 主要内容与边界（做什么，明确不做什么）；4 验收标准（每条一行，编号 AC1…，不超过 8 条）；5 需要 Phil 决定的事（最多 3 条，给推荐；没有就省略）。正文约 1000 字。\n涉及现有产品、算法或数据时，先用参考资料或联网核实，在句末附来源；查不到写“未核实”。\nbrief.json 与 brief.md 内容一致，字段：title、question、product、audience、scope、non_goals、acceptance（数组，每项 {id:'AC1', text, how_to_verify}）、assumptions、risks、decisions；assumptions 和 risks 各不超过 3 条。",
+      "outputs": [
+        {
+          "path": "00_Requirements/{run}/brief.md",
+          "kind": "md",
+          "min": 300,
+          "max": 4000
+        },
+        {
+          "path": "00_Requirements/{run}/brief.json",
+          "kind": "json",
+          "keys": [
+            "title",
+            "product",
+            "acceptance"
+          ]
+        }
+      ]
+    },
+    "positioning": {
+      "role": "B01",
+      "kind": "work",
+      "title": "产品定位",
+      "inputs": [
+        "brief"
+      ],
+      "task": "完成产品定位：目标用户画像、核心场景、同类产品对比（公开信息）、差异化、命名候选与一句话定位。",
+      "outputs": [
+        {
+          "path": "00_Requirements/{run}/positioning.md",
+          "kind": "md",
+          "min": 600
+        }
+      ]
+    },
+    "H1": {
+      "kind": "gate",
+      "gate": "H1",
+      "title": "Phil 方向确认"
+    },
+    "acceptance": {
+      "role": "C02",
+      "kind": "review",
+      "title": "成品验收审计",
+      "reviews": "@product",
+      "rework": "@line",
+      "max_rounds": 1,
+      "task": "逐条核查 brief.json 的验收标准 AC，实际打开/运行/播放成品。acceptance.md 给出每条 AC 的判定与证据，以及给 Phil 的一页摘要。",
+      "outputs": [
+        {
+          "path": "10_Quality_Control/{run}/acceptance.md",
+          "kind": "md",
+          "min": 500
+        }
+      ]
+    },
+    "copy": {
+      "role": "B02",
+      "kind": "work",
+      "title": "发布文案",
+      "inputs": [
+        "brief",
+        "@product"
+      ],
+      "outputs": [
+        {
+          "path": "09_Documents/{run}/launch/copy.md",
+          "kind": "md",
+          "min": 500
+        },
+        {
+          "path": "09_Documents/{run}/launch/posts.json",
+          "kind": "json",
+          "keys": [
+            "items"
+          ]
+        }
+      ],
+      "task": "写各渠道发布文案，posts.json 会被程序直接投递。结构：{\"items\":[{\"key\":\"ep01\",\"videos\":{\"youtube\":\"07_Videos/{run}/episodes/ep01.mp4\",\"short\":\"07_Videos/{run}/shorts/ep01.mp4\"},\"youtube\":{\"title\":\"≤100 字符\",\"description\":\"\"},\"x\":{\"text\":\"≤280 字符\"},\"facebook\":{\"text\":\"\"},\"instagram\":{\"caption\":\"\"},\"tiktok\":{\"caption\":\"\"}}]}。YouTube 用整集成片，其余平台用竖屏短视频；课程每集一项，按发布顺序排列。没有社交渠道的科研与软件线写 {\"items\":[]}，文案写在 copy.md。"
+    },
+    "channels": {
+      "role": "B03",
+      "kind": "work",
+      "title": "渠道与增长计划",
+      "inputs": [
+        "brief",
+        "copy"
+      ],
+      "outputs": [
+        {
+          "path": "09_Documents/{run}/launch/channel_plan.md",
+          "kind": "md",
+          "min": 500
+        }
+      ]
+    },
+    "metrics": {
+      "role": "B05",
+      "kind": "work",
+      "title": "指标与复盘方案",
+      "inputs": [
+        "brief",
+        "channels"
+      ],
+      "outputs": [
+        {
+          "path": "09_Documents/{run}/launch/metrics_plan.md",
+          "kind": "md",
+          "min": 400
+        },
+        {
+          "path": "09_Documents/{run}/launch/review_template.csv",
+          "kind": "csv"
+        }
+      ]
+    },
+    "launch": {
+      "role": "B04",
+      "kind": "work",
+      "title": "发布准备包",
+      "inputs": [
+        "brief",
+        "copy",
+        "site",
+        "channels",
+        "metrics",
+        "acceptance"
+      ],
+      "task": "汇总发布准备包与逐渠道检查单：每个渠道列出将发布的文件、文案、账号要求与回滚办法，并核对 posts.json、manifest.json 与成品一致。发布在 H2 批准后由 n8n 执行。",
+      "outputs": [
+        {
+          "path": "09_Documents/{run}/launch/launch_checklist.md",
+          "kind": "md",
+          "min": 500
+        }
+      ]
+    },
+    "package": {
+      "role": "C03",
+      "kind": "package",
+      "title": "候选成品清单",
+      "outputs": [
+        {
+          "path": "08_Results/{run}/candidate/manifest.json",
+          "kind": "json"
+        }
+      ]
+    },
+    "H2": {
+      "kind": "gate",
+      "gate": "H2",
+      "title": "Phil 成品验收"
+    },
+    "site": {
+      "role": "B06",
+      "kind": "work",
+      "title": "网站页面与开源发布包",
+      "inputs": [
+        "brief",
+        "copy",
+        "@product"
+      ],
+      "task": "准备 OzAtlas 网站新页面与 GitHub 发布内容。manifest.json 字段：slug（小写英文与连字符）、title、site_files（publish/site 下要上传的文件）、repo_files（要公开到代码库的项目内相对路径，仅限代码、论文、图表、小型结果文件）、release_files（软件 zip）。",
+      "outputs": [
+        {
+          "path": "09_Documents/{run}/publish/site/index.html",
+          "kind": "text",
+          "min": 1500
+        },
+        {
+          "path": "09_Documents/{run}/publish/repo/README.md",
+          "kind": "md",
+          "min": 400
+        },
+        {
+          "path": "09_Documents/{run}/publish/manifest.json",
+          "kind": "json",
+          "keys": [
+            "slug",
+            "title",
+            "site_files",
+            "repo_files"
+          ]
+        }
+      ]
+    }
+  },
+  "lines": {
+    "R": {
+      "name": "科研论文",
+      "department": "01_Research",
+      "chief": "R01",
+      "product": "一篇可投稿的英文学术论文：DOCX + PDF、Markdown 源稿、出版级图表、可复现代码与数据卡、审稿与复现报告、投稿包。",
+      "launch_hint": "科研发布：研究代码与图表推送到 Phil 的 GitHub 科研代码库；论文摘要、图表与代码链接发布为 OzAtlas 网站新页面；另附期刊/预印本投稿建议。",
+      "steps": [
+        {
+          "use": "brief"
+        },
+        {
+          "id": "direction",
+          "role": "R01",
+          "kind": "work",
+          "title": "研究方向书",
+          "inputs": [
+            "brief"
+          ],
+          "task": "写研究方向书供 Phil 确认。语言精简，不重复立项书，不写背景铺垫。只写这几节：1 核心问题（一句主问题，最多 3 个子问题）；2 研究目标（3–4 条，与子问题对应）；3 研究内容（每个目标一段：做什么、用什么数据、用什么方法、得到什么）；4 关键假设与创新点（各不超过 3 条，假设要能被数据否定）；5 主要风险与需要 Phil 决定的事（合计不超过 4 条）。正文约 1500 字。\n现有产品、算法、数据和“首次”等说法必须先用参考资料或联网核实并附来源；查不到写“未核实”。具体指标、阈值、样本划分和算力留到 H1 之后的实验协议再定。",
+          "outputs": [
+            {
+              "path": "00_Requirements/{run}/research_direction.md",
+              "kind": "md",
+              "min": 500,
+              "max": 6000
+            }
+          ]
+        },
+        {
+          "use": "H1"
+        },
+        {
+          "id": "literature",
+          "role": "R02",
+          "kind": "work",
+          "title": "文献综述",
+          "inputs": [
+            "brief",
+            "direction"
+          ],
+          "outputs": [
+            {
+              "path": "09_Documents/{run}/literature/review.md",
+              "kind": "md",
+              "min": 2500
+            },
+            {
+              "path": "09_Documents/{run}/literature/references.bib",
+              "kind": "bib",
+              "min": 15
+            },
+            {
+              "path": "09_Documents/{run}/literature/evidence_matrix.csv",
+              "kind": "csv"
+            }
+          ]
+        },
+        {
+          "id": "protocol",
+          "role": "R01",
+          "kind": "work",
+          "title": "预注册实验协议",
+          "inputs": [
+            "brief",
+            "direction",
+            "literature"
+          ],
+          "task": "在文献综述基础上锁定实验协议。protocol.json 字段：hypotheses、datasets、splits、baselines、metrics（数组，每项 {name, definition, tolerance}）、seeds、compute。",
+          "outputs": [
+            {
+              "path": "00_Requirements/{run}/protocol.md",
+              "kind": "md",
+              "min": 1200
+            },
+            {
+              "path": "00_Requirements/{run}/protocol.json",
+              "kind": "json",
+              "keys": [
+                "hypotheses",
+                "metrics",
+                "baselines"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "sources",
+          "role": "R03",
+          "kind": "work",
+          "title": "数据下载清单",
+          "inputs": [
+            "brief",
+            "protocol"
+          ],
+          "task": "根据实验协议列出全部要下载的原始数据，由本机程序按清单登录并下载。你自己不下载数据：只联网查目录，用无需登录的目录接口（如 NASA CMR、STAC、CKAN）取得准确的文件链接，并抽查若干链接（只取文件头）。文件很多时用脚本生成清单，不要手写或猜测文件名。\ndownloads.json 格式：{\"files\":[{\"url\":\"https 直接下载链接\",\"path\":\"01_Raw_Data/数据名/文件名\",\"account\":\"账号编号，无需登录时为 null\",\"bbox\":[西,南,东,北] 或 null,\"sha256\":\"官方给出时填写，否则 null\"}],\"accounts\":[{\"id\":\"自定编号\",\"name\":\"网站名\",\"host\":\"下载链接的域名\",\"auth\":\"bearer|basic|header|query\",\"param\":\"参数名，header 和 query 时填写\",\"register_url\":\"官方注册网址\",\"reason\":\"为什么需要\"}],\"manual\":[{\"what\":\"只能由 Phil 取得的数据\",\"how\":\"怎样取得\",\"path\":\"01_Raw_Data/存放位置\",\"required\":true}],\"estimated_gb\":数字,\"note\":\"说明\"}\n要求：1）accounts 只写“可用的登录账号”以外的网站，网址以官方文档为准；2）全国或全球的大幅 GeoTIFF 用 bbox（经纬度）只取研究区，需要登录的文件不能用 bbox，只列研究区内的分幅；3）能用月度产品就不下载每日产品；4）异步订购、邮件申请或必须在网页上操作的数据写进 manual，不影响主要结论的写 \"required\": false；5）01_Raw_Data 中已有的可用数据不重复下载，在 note 中说明。\ndata_sources.md 用一张表写清每种数据的版本、用途、时段、范围、许可、文件数、估计大小和是否需要账号，不超过 1 页。",
+          "outputs": [
+            {
+              "path": "08_Results/{run}/data/downloads.json",
+              "kind": "json",
+              "keys": [
+                "files",
+                "accounts",
+                "manual"
+              ],
+              "check": "downloads"
+            },
+            {
+              "path": "08_Results/{run}/data/data_sources.md",
+              "kind": "md",
+              "min": 300
+            }
+          ],
+          "minutes": 25
+        },
+        {
+          "id": "download",
+          "role": "C00",
+          "kind": "fetch",
+          "title": "本机下载数据",
+          "inputs": [
+            "sources"
+          ],
+          "outputs": [
+            {
+              "path": "08_Results/{run}/data/download_log.json",
+              "kind": "json"
+            }
+          ]
+        },
+        {
+          "id": "data",
+          "role": "R03",
+          "kind": "work",
+          "title": "数据质检与预处理",
+          "inputs": [
+            "protocol",
+            "sources",
+            "download"
+          ],
+          "outputs": [
+            {
+              "path": "08_Results/{run}/data/data_card.md",
+              "kind": "md",
+              "min": 800
+            },
+            {
+              "path": "04_Code/{run}/data",
+              "kind": "dir",
+              "pattern": "*.py",
+              "min": 1
+            },
+            {
+              "path": "02_Processed_Data/{run}",
+              "kind": "dir",
+              "min": 1
+            }
+          ],
+          "minutes": 40,
+          "task": "原始数据已由本机程序下载到 01_Raw_Data，实际文件、大小和 SHA-256 见 download_log.json。先核对数据是否齐全，再质检和预处理；不改动原始文件，压缩包解压到 02_Processed_Data/{run}。小于 1 GB、无需登录的补充数据可以自己下载并写进数据卡；缺少需要登录或更大的数据时，写 blocked 并说明缺什么。download_log.json 的 not_used 是 Phil 决定不用的数据，不要绕过。"
+        },
+        {
+          "id": "experiment",
+          "role": "R04",
+          "kind": "work",
+          "title": "实验运行",
+          "inputs": [
+            "protocol",
+            "data"
+          ],
+          "outputs": [
+            {
+              "path": "04_Code/{run}/experiments",
+              "kind": "dir",
+              "pattern": "*.py",
+              "min": 1
+            },
+            {
+              "path": "08_Results/{run}/experiments/results.json",
+              "kind": "json"
+            },
+            {
+              "path": "08_Results/{run}/experiments/run_log.md",
+              "kind": "md",
+              "min": 400
+            }
+          ],
+          "minutes": 60
+        },
+        {
+          "id": "analysis",
+          "role": "R05",
+          "kind": "work",
+          "title": "统计分析与图表",
+          "inputs": [
+            "protocol",
+            "experiment"
+          ],
+          "outputs": [
+            {
+              "path": "05_Images/{run}/figures",
+              "kind": "dir",
+              "pattern": "*.png",
+              "min": 3
+            },
+            {
+              "path": "08_Results/{run}/analysis/analysis.md",
+              "kind": "md",
+              "min": 1000
+            }
+          ]
+        },
+        {
+          "id": "reproduce",
+          "role": "R09",
+          "kind": "review",
+          "title": "独立复现",
+          "reviews": [
+            "data",
+            "experiment",
+            "analysis"
+          ],
+          "rework": [
+            "sources",
+            "data",
+            "experiment",
+            "analysis"
+          ],
+          "max_rounds": 2,
+          "inputs": [
+            "protocol"
+          ],
+          "outputs": [
+            {
+              "path": "10_Quality_Control/{run}/reproduction.md",
+              "kind": "md",
+              "min": 500
+            }
+          ],
+          "minutes": 60
+        },
+        {
+          "id": "manuscript",
+          "role": "R06",
+          "kind": "work",
+          "title": "论文撰写",
+          "inputs": [
+            "brief",
+            "literature",
+            "protocol",
+            "experiment",
+            "analysis"
+          ],
+          "outputs": [
+            {
+              "path": "09_Documents/{run}/manuscript/manuscript.md",
+              "kind": "md",
+              "min": 12000
+            },
+            {
+              "path": "09_Documents/{run}/manuscript/manuscript.docx",
+              "kind": "docx"
+            },
+            {
+              "path": "09_Documents/{run}/manuscript/manuscript.pdf",
+              "kind": "pdf"
+            }
+          ],
+          "minutes": 30
+        },
+        {
+          "id": "citations",
+          "role": "R07",
+          "kind": "review",
+          "title": "引文与数字核查",
+          "reviews": [
+            "manuscript",
+            "literature"
+          ],
+          "rework": [
+            "manuscript",
+            "literature"
+          ],
+          "max_rounds": 2,
+          "inputs": [
+            "experiment",
+            "analysis"
+          ],
+          "outputs": [
+            {
+              "path": "10_Quality_Control/{run}/citation_audit.md",
+              "kind": "md",
+              "min": 500
+            }
+          ],
+          "platform": "claude"
+        },
+        {
+          "id": "peer_review",
+          "role": "R08",
+          "kind": "review",
+          "title": "模拟同行评审",
+          "reviews": [
+            "manuscript",
+            "analysis",
+            "protocol"
+          ],
+          "rework": [
+            "manuscript",
+            "analysis",
+            "experiment"
+          ],
+          "max_rounds": 2,
+          "inputs": [
+            "literature",
+            "reproduce"
+          ],
+          "outputs": [
+            {
+              "path": "10_Quality_Control/{run}/peer_review.md",
+              "kind": "md",
+              "min": 1200
+            }
+          ]
+        },
+        {
+          "id": "submission",
+          "role": "R10",
+          "kind": "work",
+          "title": "投稿包",
+          "inputs": [
+            "brief",
+            "manuscript",
+            "peer_review"
+          ],
+          "outputs": [
+            {
+              "path": "09_Documents/{run}/submission",
+              "kind": "dir",
+              "pattern": "*.md",
+              "min": 3
+            }
+          ]
+        },
+        {
+          "use": "acceptance"
+        },
+        {
+          "use": "copy"
+        },
+        {
+          "use": "site"
+        },
+        {
+          "use": "channels"
+        },
+        {
+          "use": "metrics"
+        },
+        {
+          "use": "launch"
+        },
+        {
+          "use": "package"
+        },
+        {
+          "use": "H2"
+        }
+      ],
+      "product_steps": [
+        "manuscript",
+        "analysis",
+        "submission",
+        "data",
+        "experiment"
+      ]
+    },
+    "S": {
+      "name": "Windows 软件",
+      "department": "02_Software",
+      "chief": "S01",
+      "product": "一个可运行的 Windows 10/11 x64 桌面应用：便携 zip（含 exe）与 SHA256SUMS、完整源码与测试、测试与代码审查报告、用户手册。",
+      "launch_hint": "软件发布：便携 zip 作为 GitHub Release 下载包；OzAtlas 网站 tools/ 下新增下载页；可另附 Microsoft Store 等渠道建议。",
+      "steps": [
+        {
+          "use": "brief"
+        },
+        {
+          "use": "positioning"
+        },
+        {
+          "id": "prd",
+          "role": "S01",
+          "kind": "work",
+          "title": "产品需求文档",
+          "inputs": [
+            "brief",
+            "positioning"
+          ],
+          "outputs": [
+            {
+              "path": "00_Requirements/{run}/prd.md",
+              "kind": "md",
+              "min": 1500
+            }
+          ]
+        },
+        {
+          "use": "H1"
+        },
+        {
+          "id": "architecture",
+          "role": "S02",
+          "kind": "work",
+          "title": "架构设计",
+          "inputs": [
+            "prd"
+          ],
+          "outputs": [
+            {
+              "path": "00_Requirements/{run}/architecture.md",
+              "kind": "md",
+              "min": 1500
+            }
+          ]
+        },
+        {
+          "id": "ux",
+          "role": "S03",
+          "kind": "work",
+          "title": "UI/UX 设计",
+          "inputs": [
+            "positioning",
+            "prd",
+            "architecture"
+          ],
+          "outputs": [
+            {
+              "path": "00_Requirements/{run}/ui_spec.md",
+              "kind": "md",
+              "min": 1000
+            },
+            {
+              "path": "05_Images/{run}/wireframes",
+              "kind": "dir",
+              "pattern": "*.svg",
+              "min": 1
+            }
+          ]
+        },
+        {
+          "id": "test_design",
+          "role": "S06",
+          "kind": "work",
+          "title": "验收用例设计（开发前）",
+          "inputs": [
+            "prd",
+            "ux"
+          ],
+          "task": "只依据 PRD 和 UI 设计独立编写验收用例，不看实现。acceptance_tests.json 为数组，每项 {id, ac, steps, expected}。",
+          "outputs": [
+            {
+              "path": "10_Quality_Control/{run}/test_plan.md",
+              "kind": "md",
+              "min": 800
+            },
+            {
+              "path": "10_Quality_Control/{run}/acceptance_tests.json",
+              "kind": "json"
+            }
+          ]
+        },
+        {
+          "id": "tasks",
+          "role": "S04",
+          "kind": "work",
+          "title": "开发任务拆解",
+          "inputs": [
+            "prd",
+            "architecture",
+            "ux",
+            "test_design"
+          ],
+          "outputs": [
+            {
+              "path": "00_Requirements/{run}/tasks.md",
+              "kind": "md",
+              "min": 800
+            }
+          ]
+        },
+        {
+          "id": "develop",
+          "role": "S05",
+          "kind": "work",
+          "title": "编码实现",
+          "inputs": [
+            "prd",
+            "architecture",
+            "ux",
+            "tasks",
+            "test_design"
+          ],
+          "outputs": [
+            {
+              "path": "04_Code/{run}",
+              "kind": "dir",
+              "pattern": "*.csproj",
+              "min": 1
+            },
+            {
+              "path": "08_Results/{run}/build/build_log.md",
+              "kind": "md",
+              "min": 300
+            }
+          ],
+          "minutes": 60
+        },
+        {
+          "id": "test",
+          "role": "S06",
+          "kind": "review",
+          "title": "测试执行",
+          "reviews": [
+            "develop"
+          ],
+          "rework": [
+            "develop"
+          ],
+          "max_rounds": 3,
+          "inputs": [
+            "prd",
+            "test_design"
+          ],
+          "outputs": [
+            {
+              "path": "10_Quality_Control/{run}/test_report.md",
+              "kind": "md",
+              "min": 600
+            }
+          ],
+          "minutes": 25
+        },
+        {
+          "id": "code_review",
+          "role": "S07",
+          "kind": "review",
+          "title": "代码审查",
+          "reviews": [
+            "develop"
+          ],
+          "rework": [
+            "develop",
+            "architecture"
+          ],
+          "max_rounds": 2,
+          "inputs": [
+            "prd",
+            "architecture"
+          ],
+          "outputs": [
+            {
+              "path": "10_Quality_Control/{run}/code_review.md",
+              "kind": "md",
+              "min": 600
+            }
+          ]
+        },
+        {
+          "id": "release_build",
+          "role": "S08",
+          "kind": "work",
+          "title": "构建与打包",
+          "inputs": [
+            "develop",
+            "test",
+            "code_review"
+          ],
+          "outputs": [
+            {
+              "path": "08_Results/{run}/release",
+              "kind": "dir",
+              "pattern": "*.zip",
+              "min": 1
+            },
+            {
+              "path": "08_Results/{run}/release/SHA256SUMS.txt",
+              "kind": "md",
+              "min": 64
+            },
+            {
+              "path": "08_Results/{run}/release/release_notes.md",
+              "kind": "md",
+              "min": 300
+            }
+          ],
+          "minutes": 25
+        },
+        {
+          "id": "docs",
+          "role": "S09",
+          "kind": "work",
+          "title": "用户文档",
+          "inputs": [
+            "prd",
+            "ux",
+            "release_build"
+          ],
+          "outputs": [
+            {
+              "path": "09_Documents/{run}/user_manual.md",
+              "kind": "md",
+              "min": 1200
+            },
+            {
+              "path": "09_Documents/{run}/README.md",
+              "kind": "md",
+              "min": 400
+            }
+          ]
+        },
+        {
+          "use": "acceptance"
+        },
+        {
+          "use": "copy"
+        },
+        {
+          "use": "site"
+        },
+        {
+          "use": "channels"
+        },
+        {
+          "use": "metrics"
+        },
+        {
+          "use": "launch"
+        },
+        {
+          "use": "package"
+        },
+        {
+          "use": "H2"
+        }
+      ],
+      "product_steps": [
+        "release_build",
+        "docs",
+        "develop",
+        "test",
+        "code_review"
+      ]
+    },
+    "E": {
+      "name": "课程视频",
+      "department": "03_Education",
+      "chief": "E01",
+      "product": "某主题的完整系列课程：每集 1080p MP4 成片 + SRT 字幕 + 章节，9:16 竖屏短视频，讲义/课件、练习与答案、课程大纲与资料来源。",
+      "launch_hint": "课程发布：每集成片发 YouTube，竖屏短视频发 X、Facebook、Instagram、TikTok（均经 Socialync）；OzAtlas 网站 courses/ 下新增课程页。",
+      "steps": [
+        {
+          "use": "brief"
+        },
+        {
+          "use": "positioning"
+        },
+        {
+          "id": "syllabus",
+          "role": "E01",
+          "kind": "work",
+          "title": "系列课程大纲",
+          "inputs": [
+            "brief",
+            "positioning"
+          ],
+          "task": "写系列大纲供 Phil 确认。syllabus.json 字段：title、audience、prerequisites、episodes（数组，每项 {id:'ep01', title, objectives:[{id:'LO1', text}], minutes}）、assessment、style。",
+          "outputs": [
+            {
+              "path": "00_Requirements/{run}/syllabus.md",
+              "kind": "md",
+              "min": 1000
+            },
+            {
+              "path": "00_Requirements/{run}/syllabus.json",
+              "kind": "json",
+              "keys": [
+                "title",
+                "episodes"
+              ]
+            }
+          ]
+        },
+        {
+          "use": "H1"
+        },
+        {
+          "id": "research",
+          "role": "E02",
+          "kind": "work",
+          "title": "知识研究",
+          "inputs": [
+            "syllabus"
+          ],
+          "outputs": [
+            {
+              "path": "09_Documents/{run}/research/knowledge_base.md",
+              "kind": "md",
+              "min": 2000
+            },
+            {
+              "path": "09_Documents/{run}/research/sources.md",
+              "kind": "md",
+              "min": 400
+            }
+          ]
+        },
+        {
+          "id": "scripts",
+          "role": "E03",
+          "kind": "work",
+          "title": "分集剧本",
+          "inputs": [
+            "syllabus",
+            "research"
+          ],
+          "outputs": [
+            {
+              "path": "09_Documents/{run}/scripts",
+              "kind": "dir",
+              "pattern": "ep*.md",
+              "min": 1
+            },
+            {
+              "path": "09_Documents/{run}/exercises/questions.md",
+              "kind": "md",
+              "min": 300
+            },
+            {
+              "path": "09_Documents/{run}/exercises/answers.md",
+              "kind": "md",
+              "min": 300
+            }
+          ]
+        },
+        {
+          "id": "storyboard",
+          "role": "E04",
+          "kind": "work",
+          "title": "分镜",
+          "inputs": [
+            "syllabus",
+            "scripts"
+          ],
+          "outputs": [
+            {
+              "path": "09_Documents/{run}/storyboards",
+              "kind": "dir",
+              "pattern": "ep*.json",
+              "min": 1
+            }
+          ]
+        },
+        {
+          "id": "art",
+          "role": "E05",
+          "kind": "work",
+          "title": "美术设定",
+          "inputs": [
+            "positioning",
+            "syllabus",
+            "storyboard"
+          ],
+          "outputs": [
+            {
+              "path": "05_Images/{run}/style/style_guide.md",
+              "kind": "md",
+              "min": 600
+            },
+            {
+              "path": "04_Code/{run}/style/theme.py",
+              "kind": "text",
+              "min": 200
+            },
+            {
+              "path": "05_Images/{run}/style",
+              "kind": "dir",
+              "pattern": "*.png",
+              "min": 2
+            }
+          ]
+        },
+        {
+          "id": "visuals",
+          "role": "E06",
+          "kind": "work",
+          "title": "动画与演示片段",
+          "inputs": [
+            "storyboard",
+            "art",
+            "research"
+          ],
+          "outputs": [
+            {
+              "path": "04_Code/{run}/scenes",
+              "kind": "dir",
+              "pattern": "*.py",
+              "min": 1
+            },
+            {
+              "path": "07_Videos/{run}/clips",
+              "kind": "dir",
+              "pattern": "*.mp4",
+              "min": 1
+            }
+          ],
+          "minutes": 60
+        },
+        {
+          "id": "visual_qc",
+          "role": "E07",
+          "kind": "review",
+          "title": "画面质检",
+          "reviews": [
+            "visuals",
+            "art"
+          ],
+          "rework": [
+            "visuals",
+            "art"
+          ],
+          "max_rounds": 2,
+          "inputs": [
+            "storyboard"
+          ],
+          "outputs": [
+            {
+              "path": "10_Quality_Control/{run}/visual_qc.md",
+              "kind": "md",
+              "min": 400
+            }
+          ]
+        },
+        {
+          "id": "voice",
+          "role": "E08",
+          "kind": "work",
+          "title": "配音",
+          "inputs": [
+            "scripts",
+            "storyboard"
+          ],
+          "outputs": [
+            {
+              "path": "06_Audio/{run}/narration",
+              "kind": "dir",
+              "pattern": "*.wav",
+              "min": 1
+            },
+            {
+              "path": "06_Audio/{run}/lexicon.md",
+              "kind": "md",
+              "min": 100
+            }
+          ],
+          "minutes": 20
+        },
+        {
+          "id": "edit",
+          "role": "E09",
+          "kind": "work",
+          "title": "剪辑合成与课程包",
+          "inputs": [
+            "syllabus",
+            "scripts",
+            "storyboard",
+            "visuals",
+            "voice",
+            "art"
+          ],
+          "outputs": [
+            {
+              "path": "07_Videos/{run}/episodes",
+              "kind": "dir",
+              "pattern": "*.mp4",
+              "min": 1
+            },
+            {
+              "path": "07_Videos/{run}/subtitles",
+              "kind": "dir",
+              "pattern": "*.srt",
+              "min": 1
+            },
+            {
+              "path": "09_Documents/{run}/course",
+              "kind": "dir",
+              "min": 2
+            }
+          ],
+          "minutes": 45
+        },
+        {
+          "id": "shorts",
+          "role": "E11",
+          "kind": "work",
+          "title": "竖屏短视频",
+          "inputs": [
+            "scripts",
+            "edit",
+            "art"
+          ],
+          "outputs": [
+            {
+              "path": "07_Videos/{run}/shorts",
+              "kind": "dir",
+              "pattern": "*.mp4",
+              "min": 1
+            },
+            {
+              "path": "07_Videos/{run}/shorts/shorts.json",
+              "kind": "json"
+            }
+          ],
+          "minutes": 25
+        },
+        {
+          "id": "learner_review",
+          "role": "E10",
+          "kind": "review",
+          "title": "试学评审",
+          "reviews": [
+            "edit",
+            "shorts",
+            "voice",
+            "scripts",
+            "research"
+          ],
+          "rework": [
+            "scripts",
+            "visuals",
+            "voice",
+            "edit",
+            "shorts"
+          ],
+          "max_rounds": 2,
+          "inputs": [
+            "syllabus",
+            "storyboard"
+          ],
+          "task": "先只读 questions.md、字幕与课程资料盲做练习（不要打开 answers.md），记录作答后再打开 answers.md 评分。",
+          "outputs": [
+            {
+              "path": "10_Quality_Control/{run}/learner_review.md",
+              "kind": "md",
+              "min": 800
+            }
+          ]
+        },
+        {
+          "use": "acceptance"
+        },
+        {
+          "use": "copy"
+        },
+        {
+          "use": "site"
+        },
+        {
+          "use": "channels"
+        },
+        {
+          "use": "metrics"
+        },
+        {
+          "use": "launch"
+        },
+        {
+          "use": "package"
+        },
+        {
+          "use": "H2"
+        }
+      ],
+      "product_steps": [
+        "edit",
+        "shorts",
+        "scripts",
+        "research",
+        "visuals"
+      ]
+    }
+  },
+  "budget": {
+    "note": "订阅没有公开的精确额度，以下为调用次数规划值，可按实际体验调整。每次调用都记录到 05_Management/03_Resource_Scheduling/usage.jsonl 并同步到 Paperclip。",
+    "window_hours": 5,
+    "providers": {
+      "claude": {
+        "calls_per_window": 40,
+        "calls_per_day": 150
+      },
+      "codex": {
+        "calls_per_window": 40,
+        "calls_per_day": 150
+      }
+    },
+    "per_run_calls": {
+      "R": 100,
+      "S": 75,
+      "E": 90
+    },
+    "estimate": {
+      "work": {
+        "calls": 1,
+        "minutes": 15
+      },
+      "review": {
+        "calls": 1,
+        "minutes": 12
+      },
+      "diagnosis": {
+        "calls": 1,
+        "minutes": 8
+      },
+      "check": {
+        "calls": 1,
+        "minutes": 6
+      }
+    }
+  },
+  "integrations": {
+    "paperclip": {
+      "enabled": true,
+      "url": "http://127.0.0.1:3100",
+      "company": "AI Studio",
+      "role": "组织架构、工单看板、按角色的用量与成本记录（只镜像，不执行）"
+    },
+    "n8n": {
+      "enabled": true,
+      "url": "http://127.0.0.1:5678",
+      "role": "流水线事件记录、H2 后的发布执行、每日发布效果同步、每周 GitHub 参考周报"
+    },
+    "bridge": {
+      "port": 8790,
+      "role": "只监听 127.0.0.1 的口令保护接口，n8n 通过它调用引擎的固定动作：publish、metrics、weekly"
+    }
+  },
+  "publishing": {
+    "site": "https://ozatlas.github.io/",
+    "site_repo": "ozatlas/ozatlas.github.io",
+    "site_branch": "main",
+    "site_paths": {
+      "R": "research/",
+      "S": "tools/",
+      "E": "courses/"
+    },
+    "software_release_repo": "ozatlas/ozatlas.github.io",
+    "research_repo": null,
+    "sync": {
+      "site_path": "zh/research/",
+      "figures": 4,
+      "figure_mb": 5
+    },
+    "socialync": "https://mcp.socialync.io/v1",
+    "channels": {
+      "R": [
+        "github",
+        "website"
+      ],
+      "S": [
+        "release",
+        "website"
+      ],
+      "E": [
+        "youtube",
+        "x",
+        "facebook",
+        "instagram",
+        "tiktok",
+        "website"
+      ]
+    },
+    "channel_names": {
+      "github": "GitHub 科研代码库",
+      "release": "GitHub Release 下载包",
+      "website": "OzAtlas 网站",
+      "youtube": "YouTube",
+      "x": "X",
+      "facebook": "Facebook",
+      "instagram": "Instagram",
+      "tiktok": "TikTok"
+    },
+    "limits": {
+      "repo_file_mb": 20,
+      "repo_total_mb": 80,
+      "checkpoints_days": [
+        1,
+        7,
+        30,
+        90
+      ]
+    }
+  },
+  "downloads": {
+    "max_total_gb": 1000,
+    "min_free_gb": 200,
+    "parallel": 4
+  },
+  "data_accounts": [
+    {
+      "id": "earthdata",
+      "name": "NASA Earthdata",
+      "hosts": [
+        "earthdata.nasa.gov",
+        "earthdatacloud.nasa.gov",
+        "ladsweb.modaps.eosdis.nasa.gov"
+      ],
+      "auth": "bearer",
+      "register": "https://urs.earthdata.nasa.gov/users/new",
+      "key_url": "https://urs.earthdata.nasa.gov/",
+      "hint": "登录后点 Generate Token，再点 Show Token 复制。令牌 60 天有效，到期后重新生成并绑定",
+      "use": "VIIRS、HLS、MODIS、SMAP、GPM 等 NASA 数据"
+    },
+    {
+      "id": "tern",
+      "name": "TERN（澳大利亚生态观测网）",
+      "hosts": [
+        "data.tern.org.au"
+      ],
+      "auth": "basic",
+      "register": "https://account.tern.org.au",
+      "key_url": "https://account.tern.org.au",
+      "hint": "登录后在左侧点 Create API key。密钥 12 个月有效",
+      "use": "TERN 数据服务器上的地面样点、土壤和覆盖度数据"
+    },
+    {
+      "id": "opentopography",
+      "name": "OpenTopography",
+      "hosts": [
+        "portal.opentopography.org"
+      ],
+      "auth": "query",
+      "param": "API_Key",
+      "register": "https://portal.opentopography.org/myopentopo",
+      "key_url": "https://portal.opentopography.org/myopentopo",
+      "hint": "登录后点 Get an API Key，再点 Request API key",
+      "use": "SRTM、COP30 等全球高程数据"
+    }
+  ]
+}

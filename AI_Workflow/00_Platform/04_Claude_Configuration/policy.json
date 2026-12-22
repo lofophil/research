@@ -1,0 +1,11 @@
+{
+  "runtime": "Claude Code CLI（claude.ai 订阅登录，不使用 API Key）",
+  "used_by": "00_Platform/06_Python_Workers/agent_cli.py",
+  "mode": "claude -p --output-format json --permission-mode acceptEdits --strict-mcp-config --disable-slash-commands --no-session-persistence",
+  "working_directory": "当前运行所属的项目目录",
+  "tools": ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "TodoWrite", "WebSearch（仅 network=true 的角色）", "WebFetch（仅 network=true 的角色）"],
+  "bash_allowlist": "见 agents.json → providers.claude.allowed_bash，按命令前缀放行",
+  "dangerouslySkipPermissions": false,
+  "os_sandbox": false,
+  "note": "Windows 上 Claude Code 没有 OS 级沙箱，隔离依赖 acceptEdits 的目录范围与命令前缀白名单。"
+}

@@ -1,0 +1,9 @@
+{
+  "runtime": "OpenAI Codex CLI（ChatGPT 订阅登录，不使用 API Key）",
+  "used_by": "00_Platform/06_Python_Workers/agent_cli.py",
+  "mode": "codex exec --ignore-user-config --sandbox workspace-write --skip-git-repo-check --ephemeral --cd <项目目录>",
+  "network": "默认关闭；agents.json 中 network=true 的角色打开 sandbox_workspace_write.network_access 与 web_search=live",
+  "dangerouslyBypassApprovalsAndSandbox": false,
+  "windows_sandbox": "elevated（必须显式传入：--ignore-user-config 会忽略用户配置，缺少此项时 Windows 上退回 read-only）",
+  "reasoning_effort": "high"
+}

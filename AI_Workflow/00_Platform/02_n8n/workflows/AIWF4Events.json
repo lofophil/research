@@ -1,0 +1,123 @@
+{
+  "id": "AIWF4Events",
+  "name": "AIWF · 流水线事件",
+  "active": false,
+  "nodes": [
+    {
+      "name": "引擎事件",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "aiwf-events",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "webhookId": "c18afee0-f9e4-50c3-a878-61bc0a1de125",
+      "id": "77e9669e-f391-5607-8563-324e164800ac",
+      "position": [
+        0,
+        240
+      ]
+    },
+    {
+      "name": "记录步骤",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f743fa0a-c888-5363-9af5-e5ac158a6de2",
+              "name": "run",
+              "type": "string",
+              "value": "={{ $json.body.run }}"
+            },
+            {
+              "id": "9dd3e483-8834-57d0-b9c9-28dc0778ab06",
+              "name": "line",
+              "type": "string",
+              "value": "={{ $json.body.line }}"
+            },
+            {
+              "id": "fcb2d827-ee22-5dc9-ad14-d3b7f8473386",
+              "name": "project",
+              "type": "string",
+              "value": "={{ $json.body.project }}"
+            },
+            {
+              "id": "f30b7344-a59d-5b6d-8891-ddbde7446165",
+              "name": "status",
+              "type": "string",
+              "value": "={{ $json.body.status }}"
+            },
+            {
+              "id": "c56e9657-09aa-50e0-91de-0263daa90c1f",
+              "name": "step",
+              "type": "string",
+              "value": "={{ $json.body.step }}"
+            },
+            {
+              "id": "857d737a-3960-5d7c-a184-72e0e8f2f744",
+              "name": "kind",
+              "type": "string",
+              "value": "={{ $json.body.kind }}"
+            },
+            {
+              "id": "be981158-7d3c-556d-9f7a-e14ae9c72b30",
+              "name": "message",
+              "type": "string",
+              "value": "={{ $json.body.message }}"
+            },
+            {
+              "id": "cf627eaa-7573-5eeb-bc32-5092172d5f33",
+              "name": "time",
+              "type": "string",
+              "value": "={{ $json.body.time }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "f7647788-89a5-59ad-b5fb-caebd9d05765",
+      "position": [
+        260,
+        240
+      ]
+    },
+    {
+      "id": "faf9c725-0482-54ff-9612-4f71f8fe0779",
+      "name": "说明",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "content": "## 流水线事件\n引擎每完成一步就发来一条事件，在“执行记录”里可以按时间回看三条流水线。\n以后要加通知（邮件、Telegram 等），接在“记录步骤”后面即可。这里不能审批，也不能调用模型。",
+        "width": 620,
+        "height": 190
+      }
+    }
+  ],
+  "connections": {
+    "引擎事件": {
+      "main": [
+        [
+          {
+            "node": "记录步骤",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Australia/Sydney",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all"
+  }
+}
