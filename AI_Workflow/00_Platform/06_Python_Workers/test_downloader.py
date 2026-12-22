@@ -99,6 +99,7 @@ downloader.PAUSE, downloader.POLL = 0.01, 0.2
 _c = common.CONFIG
 _d = json.loads(_c.read_text(encoding='utf-8'))
 _d['data_accounts'].append(dict(id='site', name='测试网站', hosts=['127.0.0.1'], auth='bearer', register='https://example.org/register', key_url='https://example.org/key'))
+_d['data_accounts'].append(dict(id='tok', name='令牌网站', hosts=['127.0.0.1'], auth='bearer', format='jwt', register='https://example.org/register', key_url='https://example.org/key'))
 _d['downloads']['min_free_gb'] = 0.001
 _c.write_text(json.dumps(_d, ensure_ascii=False), encoding='utf-8')
 common._ids.clear()
@@ -268,6 +269,56 @@ class DownloadTest(unittest.TestCase):
         self.assertEqual(downloader.needs(self.base, data), [])
 
 
+    def test_format_of_a_key(self):
+        import base64
+        b = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip('=')
+        token = f'{b(dict(alg="RS256"))}.{b(dict(exp=time.time() + 86400))}.sig-_1'
+        nasa = next(a for a in downloader.accounts().values() if a['id'] == 'earthdata')
+        plain, basic = dict(id='p', auth='bearer'), dict(id='b', auth='basic')
+        self.assertEqual(nasa['format'], 'jwt')
+        for pasted in (token, f'  {token}\n', 'Bearer ' + token, token[:30] + '\r\n' + token[30:]):
+            self.assertEqual((keys.clean(pasted, nasa), keys.problem(keys.clean(pasted, nasa), nasa)), (token, ''))
+        for wrong in ('phil', 'user:word', token + token, token.rsplit('.', 1)[0], 'a.b.c', token[5:]):
+            self.assertIn('eyJ', keys.problem(keys.clean(wrong, nasa), nasa), wrong)
+            self.assertNotIn(wrong, keys.problem(wrong, nasa))
+        self.assertEqual(keys.problem(SECRET, plain), '')
+        self.assertIn('换行', keys.problem('ab\ncd', plain))
+        self.assertIn('全角', keys.problem('ab。cd', plain))
+        self.assertEqual((keys.clean(' me:my word ', basic), keys.problem('me:my word', basic)), ('me:my word', ''))
+        self.assertEqual(keys.clean(' abc\n'), 'abc')  # publishing keys: as before
+
+    def test_key_with_a_line_break_is_not_a_network_fault(self):
+        bind('site', 'abc\ndef')
+        data = listing(item('/login/a.h5', 'site'))
+        self.assertIn('换行', downloader.needs(self.base, data)[0]['why'])
+        out = self.get(item('/login/a.h5', 'site'), item('/ok.h5'))
+        self.assertIn('换行', out['refused']['site'])
+        self.assertEqual((out['failed'], len(out['records']), [s for s in seen if 'login' in s[1]]), ([], 1, []))
+        view = next(a for a in downloader.account_views() if a['id'] == 'site')
+        self.assertTrue(view['bound'] and '换行' in view['problem'])
+        self.assertNotIn('abc', json.dumps(downloader.account_views()))
+        bind('tok', 'not-a-token')
+        self.assertIn('eyJ', self.get(item('/login/a.h5', 'tok'))['refused']['tok'])
+
+    def test_new_key_during_the_download_starts_its_files_again(self):
+        bind('site', 'wrong')
+        plan['/slow.h5'] = 'slow'
+        shown = []
+
+        def progress(p):
+            shown.append(p)
+            if p['need'] and p['need'][0]['files'] == 12 and len(shown) > 2:
+                bind('site')
+        out = self.get(*[item(f'/login/{i}.h5', 'site') for i in range(12)], item('/slow.h5'), item('/fine.h5'), progress=progress)
+        self.assertEqual((out['refused'], out['failed'], len(out['records'])), ({}, [], 14))
+        need = next(p['need'] for p in shown if p['need'])[0]
+        self.assertEqual((need['id'], need['files']), ('site', 12))
+        self.assertIn('拒绝了密钥', need['why'])
+        self.assertLess(next(p['done'] for p in shown if p['need']), 14)  # told while the others were still being downloaded
+        self.assertEqual(shown[-1]['need'], [])
+        self.assertNotIn(SECRET, json.dumps(shown))
+
+
 class FlowTest(unittest.TestCase):
     def setUp(self):
         VAULT.clear(); seen.clear(); plan.clear()
@@ -309,6 +360,25 @@ class FlowTest(unittest.TestCase):
         self.assertNotIn(SECRET, everything)
         manifest = (common.ROOT / s['project'] / f'08_Results/{rid}/candidate/manifest.json').read_text(encoding='utf-8')
         self.assertIn('download_log.json', manifest)
+
+    def test_history_tells_when_a_key_fails_and_when_it_is_replaced(self):
+        plan['/slow.h5'], n = 'slow', os.urandom(4).hex()
+        bind('site', 'wrong')
+        rid, agent = self.start(listing(item('/login/a.h5', 'site', n + 'a.h5'), item('/slow.h5', name=n + 'b.h5')))
+        real = downloader.need_account
+
+        def later(*a):
+            threading.Timer(0.5, bind, ('site',)).start()
+            return real(*a)
+        downloader.need_account = later
+        try:
+            self.assertEqual(pipeline.run(rid, agent), 'WAITING_H2')
+        finally:
+            downloader.need_account = real
+        text = [h['text'] for h in common.load_run(rid)['history'] if h['step'] == 'download']
+        first = next(i for i, x in enumerate(text) if '拒绝了密钥' in x and '其余数据继续下载' in x)
+        self.assertTrue(any('密钥已更新' in x for x in text[first:]), text)
+        self.assertEqual(sum('拒绝了密钥' in x for x in text), 1)
 
     def test_phil_does_without_the_account(self):
         rid, agent = self.start(listing(item('/login/a.h5', 'site', os.urandom(4).hex() + '.h5'), manual=[dict(what='SEED 月度栅格', how='发邮件申请', path='01_Raw_Data/none' + os.urandom(3).hex())]))

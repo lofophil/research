@@ -6,6 +6,7 @@
 import sys, os, re, json, time, socket, ipaddress, shutil, subprocess, threading
 from pathlib import Path
 from urllib.parse import urlsplit, urljoin, urlunsplit
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import ROOT, now, sha, safe, write_json, read_json, registry, settings, save_settings
@@ -50,10 +51,14 @@ def covers(account, host):
 
 
 def account_state(a):
-    """bound / expired / expiry date, without ever returning the key."""
-    info = keys.info('data:' + a['id'])
+    """bound / expired / wrong format / expiry date, without ever returning the key."""
+    info = keys.info('data:' + a['id'], a)
     expired = bool(info.get('expires')) and info['expires'] <= now()
-    return dict(bound=info['bound'], stamp=info.get('stamp'), expires=info.get('expires'), expired=expired)
+    return dict(bound=info['bound'], stamp=info.get('stamp'), expires=info.get('expires'), expired=expired, problem=info.get('problem') or '')
+
+
+def usable(st):
+    return st['bound'] and not st['expired'] and not st['problem']
 
 
 def account_views():
@@ -216,8 +221,8 @@ def needs(base, data, skip=()):
                             register=str(d['register_url'])[:300], reason=str(d.get('reason') or '')[:300], files=n, why='尚未添加'))
             continue
         st = account_state(known[a])
-        if not st['bound'] or st['expired']:
-            out.append(need_account(known[a], n, '密钥已过期' if st['bound'] else '尚未绑定', str(names.get(a, {}).get('reason') or '')))
+        if not usable(st):
+            out.append(need_account(known[a], n, '尚未绑定' if not st['bound'] else '密钥已过期' if st['expired'] else st['problem'], str(names.get(a, {}).get('reason') or '')))
     for i, m in enumerate(data.get('manual') or []):
         p, mid = raw_path(base, m['path']), 'manual:' + str(m['path'])
         if m.get('required', True) and mid not in skip and not (p.is_file() or p.is_dir() and any(p.iterdir())):
@@ -237,7 +242,7 @@ def ready(need):
         if n['kind'] != 'account' or n['id'] not in known:
             return False
         st = account_state(known[n['id']])
-        if not st['bound'] or st['expired'] or st['stamp'] == n.get('stamp'):
+        if not usable(st) or st['stamp'] == n.get('stamp'):
             return False
     return bool(need)
 
@@ -261,7 +266,13 @@ def signed(url, account):
     u = urlsplit(url)
     if not account or not covers(account, u.hostname):
         return url, {}, None
-    key = keys.secret('data:' + account['id'])
+    try:
+        key = keys.secret('data:' + account['id'])
+    except ValueError:
+        raise Auth('尚未绑定') from None
+    wrong = keys.problem(key, account)
+    if wrong:
+        raise Auth(wrong)  # would fail before any connection and look like a network fault
     if account['auth'] == 'bearer':
         return url, {'Authorization': 'Bearer ' + key}, None
     if account['auth'] == 'header':
@@ -442,7 +453,8 @@ def same(item, rec, target):
 
 
 def fetch(base, data, *, skip=(), stop=lambda: False, progress=lambda p: None):
-    """Download everything that is not here yet. Never raises for single files; returns what is missing and why."""
+    """Download everything that is not here yet. Never raises for single files; returns what is missing and why.
+    If a key is refused, its files wait while the others go on. Progress names the account at once, and a new key starts them again."""
     base, limits, known = Path(base), registry()['downloads'], accounts()
     index = read_json(safe(base / INDEX), {}) or {}
     work, records, skipped = [], {}, []
@@ -463,6 +475,7 @@ def fetch(base, data, *, skip=(), stop=lambda: False, progress=lambda p: None):
     total, started, lock = len(work) + len(records), time.monotonic(), threading.Lock()
     state = dict(bytes=0, reason=None, checked=0.0)
     failed, refused, local = [], {}, threading.local()
+    stamps, held_back = {}, {}  # account -> key that was refused, files waiting for a new one
     held = sum(r.get('bytes', 0) for r in records.values())
 
     def tick(n):
@@ -480,9 +493,15 @@ def fetch(base, data, *, skip=(), stop=lambda: False, progress=lambda p: None):
 
     def one(job):
         f, a, target = job
-        if state['reason'] or a in refused or sum(x['kind'] == 'bad' for x in failed) >= 30:
-            return
+        with lock:
+            if a in refused:
+                held_back[a].append(job)
+                return
+            if state['reason'] or sum(x['kind'] == 'bad' for x in failed) >= 30:
+                return
+        stamp = None
         try:
+            stamp = account_state(known[a])['stamp'] if a else None
             tick(0)
             target.parent.mkdir(parents=True, exist_ok=True)
             if not hasattr(local, 'session'):
@@ -500,7 +519,8 @@ def fetch(base, data, *, skip=(), stop=lambda: False, progress=lambda p: None):
             pass
         except Auth as e:
             with lock:
-                refused[a] = str(e)
+                refused[a], stamps[a] = str(e), stamp
+                held_back.setdefault(a, []).append(job)
         except Bad as e:
             with lock:
                 failed.append(dict(path=f['path'], url=f['url'], kind='bad', error=str(e)))
@@ -511,22 +531,35 @@ def fetch(base, data, *, skip=(), stop=lambda: False, progress=lambda p: None):
     def report():
         gone = max(time.monotonic() - started, 0.1)
         with lock:
-            progress(dict(done=len(records), total=total, gb=round((held + state['bytes']) / 1e9, 2), mb_s=round(state['bytes'] / gone / 1e6, 1), failed=len(failed), time=now()))
+            why = dict(refused)
+        need = [need_account(known[a], sum(w[1] == a and w[0]['path'] not in records for w in work), text) for a, text in why.items()]
+        with lock:
+            progress(dict(need=need, error=failed[-1]['error'] if failed else None, done=len(records), total=total, gb=round((held + state['bytes']) / 1e9, 2), mb_s=round(state['bytes'] / gone / 1e6, 1), failed=len(failed), time=now()))
 
     def save():
         with lock:
             write_json(safe(base / INDEX), index)
 
+    def rebound():
+        """Files of an account go on as soon as Phil has bound another key."""
+        for a in list(refused):
+            st = account_state(known[a])
+            if usable(st) and st['stamp'] != stamps[a]:
+                with lock:
+                    del refused[a]
+                    todo.extendleft(reversed(held_back.pop(a)))
+
     saved = shown = time.monotonic()
     report()
     with ThreadPoolExecutor(limits['parallel']) as pool:
-        todo, running = iter(work), set()
+        todo, running = deque(work), set()
         while True:
+            if not running and not state['reason']:
+                rebound()
             while len(running) < limits['parallel'] * 2 and not state['reason']:
-                job = next(todo, None)
-                if job is None:
+                if not todo:
                     break
-                running.add(pool.submit(one, job))
+                running.add(pool.submit(one, todo.popleft()))
             if not running:
                 break
             _, running = wait(running, timeout=1, return_when=FIRST_COMPLETED)
@@ -534,6 +567,7 @@ def fetch(base, data, *, skip=(), stop=lambda: False, progress=lambda p: None):
                 shown = time.monotonic()
                 if stop():
                     state['reason'] = state['reason'] or 'stopped'
+                rebound()
                 report()
             if time.monotonic() - saved > 30:
                 saved = time.monotonic()

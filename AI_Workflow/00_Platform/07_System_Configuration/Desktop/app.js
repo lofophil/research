@@ -58,8 +58,9 @@ function go(p, id) { page = p; $('#content').scrollTop = 0; if (id !== undefined
 window.go = go;
 
 const needs = r => r.status === 'PAUSED' && (Array.isArray(r.need) ? r.need.length : r.need);
-const statusText = r => needs(r) ? '等你提供数据账号或文件' : r.status === 'PAUSED' && r.resume_at ? (r.waiting_for === 'network' ? '等数据网站恢复，' : '等额度恢复，') + r.resume_at.slice(5, 16).replace('T', ' ') + ' 自动继续' : STATUS[r.status];
-const waiting = () => (D ? D.runs.filter(r => ['WAITING_H1', 'WAITING_H2', 'BLOCKED'].includes(r.status) || needs(r)) : []);
+const keyAlert = r => r.status === 'RUNNING' && (r.current === undefined || r.current === 'download') && ((r.download || {}).need || []).length;  // download goes on, one key does not work
+const statusText = r => keyAlert(r) ? '下载中，有密钥需要你重新绑定' : needs(r) ? '等你提供数据账号或文件' : r.status === 'PAUSED' && r.resume_at ? (r.waiting_for === 'network' ? '等数据网站恢复，' : '等额度恢复，') + r.resume_at.slice(5, 16).replace('T', ' ') + ' 自动继续' : STATUS[r.status];
+const waiting = () => (D ? D.runs.filter(r => ['WAITING_H1', 'WAITING_H2', 'BLOCKED'].includes(r.status) || needs(r) || keyAlert(r)) : []);
 const roleById = id => D.roles.find(r => r.id === id) || {};
 
 function keepForm(draw) {
@@ -97,7 +98,7 @@ function projectOptions(k) {
     '<option value="__new">＋ 新建项目…</option>';
 }
 function home() {
-  const w = waiting(), live = D.runs.filter(r => ['RUNNING', 'QUEUED', 'PAUSED'].includes(r.status) && !needs(r));
+  const w = waiting(), live = D.runs.filter(r => ['RUNNING', 'QUEUED', 'PAUSED'].includes(r.status) && !needs(r) && !keyAlert(r));
   return `<div class="hero"><h1>提出你的问题与产品目标</h1>
     <p>AI 团队会写出立项书和方向方案给你确认（H1），然后自动完成研究/开发/制作、互相审查与返工，最后把成品交给你验收并选择发布渠道（H2）。</p>
     <div class="chips" style="margin-top:12px">${[['auto', '自动识别'], ['R', '科研论文'], ['S', 'Windows 软件'], ['E', '课程视频']].map(([k, t]) =>
@@ -140,7 +141,7 @@ function runPage() {
   const st = s.status, live = s.alive;
   const actions = [];
   if (live) actions.push('<button data-act="pause">' + (s.current === 'download' ? '暂停下载' : '步骤结束后暂停') + '</button>');
-  if (!live && ['PAUSED', 'BLOCKED', 'QUEUED', 'RUNNING'].includes(st)) actions.push('<button class="primary" data-act="resume">' + (s.resume_at ? '立即继续' : '继续') + '</button>');
+  if (!live && ['PAUSED', 'QUEUED', 'RUNNING'].includes(st)) actions.push('<button class="primary" data-act="resume">' + (s.resume_at ? '立即继续' : '继续') + '</button>');
   if (st === 'PAUSED' && s.resume_at) actions.push('<button data-act="pause">取消自动继续</button>');
   if (!['ACCEPTED', 'CANCELLED'].includes(st)) actions.push(`<button class="danger" data-act="cancel">${s.revising ? '放弃修订' : '终止'}</button>`);
   actions.push('<button data-act="openProject">打开项目目录</button>');
@@ -166,10 +167,11 @@ function runPage() {
   let blocked = '';
   if (needs(s)) blocked = needCard(s);
   else if (live && s.current === 'download' && s.download) blocked = downloadCard(s.download);
-  else if (st === 'BLOCKED' || (st === 'PAUSED' && s.error)) {
-    blocked = `<div class="card blocked" style="margin-top:14px"><h3>${st === 'BLOCKED' ? '需要你决定' : s.resume_at ? (s.waiting_for === 'network' ? '等待数据网站恢复，无需操作' : '等待额度恢复，无需操作') : '已暂停'}</h3><p>${esc(s.error || '')}</p>
-      <div class="row" style="margin-top:8px"><button class="primary" data-act="resume">${st === 'BLOCKED' ? '再给一次机会（重新执行该步）' : '继续'}</button>
-      ${st === 'BLOCKED' ? '<button data-act="continueIssues">带遗留问题继续往下走</button>' : ''}</div></div>`;
+  else if (st === 'BLOCKED') blocked = decideCard(s, steps);
+  else if (s.answer && st !== 'PAUSED') blocked = `<div class="card" style="margin-top:14px"><h3>已收到你的意见</h3><p class="small">C04 正在读取并安排从哪一步继续，不用等在这里。</p><p class="small muted" style="white-space:pre-line">${esc(s.answer)}</p></div>`;
+  else if (st === 'PAUSED' && s.error) {
+    blocked = `<div class="card blocked" style="margin-top:14px"><h3>${s.resume_at ? (s.waiting_for === 'network' ? '等待数据网站恢复，无需操作' : '等待额度恢复，无需操作') : '已暂停'}</h3><p>${esc(s.error || '')}</p>
+      <div class="row" style="margin-top:8px"><button class="primary" data-act="resume">继续</button></div></div>`;
   }
   return `<div class="card"><div class="row spread"><div><span class="tag ${s.line}">${LINE[s.line]}</span> <span class="st ${st}">${statusText(s) || st}</span>${(s.revisions || []).length ? ` <span class="tag">第 ${s.revisions.length + 1} 版${s.revising ? '（修订中，已发布的版本仍在线）' : ''}</span>` : ''}
     <h1 style="margin-top:8px">${esc(s.direction.slice(0, 120))}</h1>
@@ -182,6 +184,16 @@ function runPage() {
       <div class="card"><h3>流水线</h3><div class="timeline">${steps.map((x, i) => stepRow(x, i, s)).join('')}</div></div>
       <div class="card"><h3>运行记录</h3><div class="log">${(s.history || []).slice(-80).reverse().map(h => `<div><span class="muted">${esc(h.time.slice(11, 16))}</span> ${esc(h.text)}</div>`).join('')}</div></div>
     </div>`;
+}
+function decideCard(s, steps) {
+  const at = steps[s.cursor] || {}, d = (s.diagnosis || {})[at.id] || {}, ask = d.phil_question && s.error && s.error.includes(d.phil_question);
+  const para = t => esc(t).replace(/([。；？！])\s*(?=(?:[A-D](?:（[^）]{1,6}）)?|\d)\s*[：:.．、])/g, '$1\n');   // options and numbered questions on their own lines
+  return `<div class="card blocked" style="margin-top:14px"><h3>需要你决定 · ${esc(at.title || '')}</h3>
+    <p style="white-space:pre-line">${para(ask ? d.phil_question : s.error || '')}</p>
+    ${ask && d.root_cause ? `<details style="margin-top:6px"><summary class="small">为什么停下</summary><p class="small" style="white-space:pre-line">${esc(d.root_cause)}</p></details>` : ''}
+    <label style="margin-top:10px">你的意见（AI 先读懂再决定从哪一步继续；后面的步骤也会看到）</label><textarea id="note" maxlength="4000" placeholder="例：选 A，……"></textarea>
+    <div class="row spread" style="margin-top:8px"><div class="row"><button data-act="retryStep">不写意见，重新执行这一步</button><button data-act="continueIssues">带遗留问题继续往下走</button></div>
+    <button class="primary" data-act="decide">提交意见并继续</button></div></div>`;
 }
 function reviseCard(s, opts) {
   const live = s.online.length > 0;
@@ -203,6 +215,12 @@ function talkBox(s) {
     <div class="row end" style="margin-top:8px"><span class="small muted">回答者</span><select id="askTo" style="width:auto">${['claude', 'codex'].map(p => D.settings[p] ? `<option value="${p}">${EXEC[p]}</option>` : '').join('')}</select>
       <button data-act="ask" ${s.talking ? 'disabled' : ''}>${s.talking ? '正在回答…' : '发送'}</button></div>`;
 }
+function makerText(x, s) {   // done: who made it; working: who is on it now; waiting: who will do it with the present choice
+  const now = s.alive && s.acting && s.acting.step === x.id ? s.acting : null, name = m => m ? ' · ' + esc(m) : ' · 最强';
+  if (now) return '正在由 ' + PROV[now.provider] + name(now.model) + (now.role !== x.role ? `（${esc(now.role)}）` : '') + ' 执行';
+  if (x.plan && x.plan.provider && x.status !== 'failed') return '将由 ' + PROV[x.plan.provider] + name(x.plan.model);
+  return (x.provider ? PROV[x.provider] || x.provider : '') + (x.model ? ' · ' + esc(x.model) : '');
+}
 function stepRow(x, i, s) {
   const status = x.status || 'pending';
   const kind = x.kind === 'review' ? '<span class="tag">审查</span>' : x.kind === 'gate' ? '<span class="tag" style="color:var(--wait)">人工关卡</span>' : x.kind === 'package' || x.kind === 'fetch' ? '<span class="tag">本机</span>' : '';
@@ -210,7 +228,7 @@ function stepRow(x, i, s) {
   const files = status === 'done' || status === 'failed' ? (x.outputs || []).map(o => `<a data-file="${esc(o)}">${esc(o.split('/').slice(-2).join('/'))}</a>`).join('') : '';
   return `<div class="step ${status}"><div class="no">${i + 1}</div><div>
     <div class="row spread"><div><b>${esc(x.title)}</b> <span class="small muted">${esc(x.role || '')} ${esc(x.role_name)}</span> ${kind}</div>
-    <div class="row"><span class="small muted">${x.provider ? PROV[x.provider] || x.provider : ''}${x.model ? ' · ' + esc(x.model) : ''}${x.cross_from ? ' · 交叉修改（原 ' + PROV[x.cross_from] + '）' : ''}${x.attempts > 1 ? ' · 第 ' + x.attempts + ' 次' : ''}</span><span class="st ${status}">${STEP[status] || status}</span></div></div>
+    <div class="row"><span class="small muted">${makerText(x, s)}${x.cross_from ? ' · 交叉修改（原 ' + PROV[x.cross_from] + '）' : ''}${x.attempts > 1 ? ' · 第 ' + x.attempts + ' 次' : ''}</span><span class="st ${status}">${STEP[status] || status}</span></div></div>
     ${x.summary ? `<p class="small muted">${esc(x.summary)}</p>` : ''}
     ${x.check ? `<p class="small">${EXEC[x.check.provider] || 'Claude Code'} 复核：${x.check.verdict === 'pass' ? '✅ 通过' : '↩ 要求修改'} · ${esc(x.check.summary)}</p>` : ''}
     ${v ? `<p class="small">${v.verdict === 'pass' ? '✅ 通过' : '↩ 要求返工'}${v.score != null ? ' · ' + esc(v.score) + '/10' : ''} · ${esc(v.summary)}</p>${(v.issues || []).slice(0, 5).map(it => `<div class="issue ${esc(it.severity)}">[${esc(it.severity)}→${esc(it.step)}] ${esc(it.detail)}</div>`).join('')}` : ''}
@@ -266,7 +284,7 @@ function flow() {
 function roleList() {
   const groups = ['shared', 'business', 'R', 'S', 'E'].filter(g => D.groups[g]).map(g => [g, D.groups[g]]);
   const changed = new Set([...Object.keys(D.settings.role_provider), ...Object.keys(D.settings.role_cross)]).size;
-  return `<div class="row spread"><p class="small muted">每个角色的模型和交叉验证方式都可以在这里改，选完立即保存，对之后开始的步骤生效。“最强”会随 Claude 和 Codex 的更新自动换成最新模型。</p>${changed ? `<button data-act="rolesDefault">全部恢复默认（已改 ${changed} 个）</button>` : ''}</div>` + groups.map(([g, name]) => `<h2><span class="tag ${g}">${esc(name)}</span></h2><div class="grid g3">${D.roles.filter(r => r.group === g).map(roleCard).join('')}</div>`).join('') +
+  return `<div class="row spread"><p class="small muted">每个角色的模型和交叉验证方式都可以在这里改，选完立即生效：正在执行的步骤改由新选择接着做，还没开始的步骤直接使用新选择。“最强”会随 Claude 和 Codex 的更新自动换成最新模型。</p>${changed ? `<button data-act="rolesDefault">全部恢复默认（已改 ${changed} 个）</button>` : ''}</div>` + groups.map(([g, name]) => `<h2><span class="tag ${g}">${esc(name)}</span></h2><div class="grid g3">${D.roles.filter(r => r.group === g).map(roleCard).join('')}</div>`).join('') +
     `<h2>参考的 GitHub 项目</h2><div class="card"><table><tr><th>仓库</th><th>借鉴内容</th></tr>${D.references.map(r => `<tr><td>${esc(r.repo)}</td><td>${esc(r.use)}</td></tr>`).join('')}</table></div>`;
 }
 const CROSSES = {off: () => '不交叉验证，只用所选平台', fix: o => `出错时由 ${o} 修改`, check: o => `完成后由 ${o} 复核`};
@@ -315,19 +333,23 @@ function needCard(s) {
 }
 function downloadCard(d) {
   const pct = d.total ? Math.round(100 * d.done / d.total) : 0;
-  return `<div class="card" style="margin-top:14px"><h3>正在下载数据</h3><div class="progress"><i style="width:${pct}%"></i></div>
-    <p class="small" style="margin-top:8px">${d.done} / ${d.total} 个文件 · ${esc(d.gb)} GB · 平均 ${esc(d.mb_s)} MB/s${d.failed ? ` · ${d.failed} 个失败` : ''}</p>
+  const alert = (d.need || []).map(n => `<div class="need"><div><b>${esc(n.name)}</b> <span class="tag">需要重新绑定</span>
+      <p class="small">${esc(n.why)}</p><p class="small muted">${esc(n.files)} 个文件在等待，其余数据继续下载。绑定后自动接着下载，不用重启任务。</p>${n.hint ? `<p class="small muted">${esc(n.hint)}</p>` : ''}</div>
+      <div class="row">${n.key_url ? `<button data-act="accountPage" data-id="${esc(n.id)}" data-key="1">获取密钥</button>` : ''}<button class="primary" data-act="bindKey" data-service="data:${esc(n.id)}">绑定密钥</button></div></div>`).join('');
+  return `<div class="card${alert ? ' blocked' : ''}" style="margin-top:14px">${alert ? '<h3>有密钥需要你处理</h3>' + alert : ''}<h3>正在下载数据</h3><div class="progress"><i style="width:${pct}%"></i></div>
+    <p class="small" style="margin-top:8px">${d.done} / ${d.total} 个文件 · ${esc(d.gb)} GB · 平均 ${esc(d.mb_s)} MB/s${d.failed ? ` · ${d.failed} 个失败，之后自动重试` : ''}</p>
+    ${d.failed && d.error ? `<p class="small muted">最近一次失败：${esc(d.error)}</p>` : ''}
     <p class="small muted">可以关闭工作台，下载会在后台继续；中断后从断点接着下载。</p></div>`;
 }
 function accountsPage() {
   const L = D.downloads;
   return `<p class="small muted">有些数据网站要求登录。请你自己注册，再在这里绑定密钥。密钥只保存在本机 Windows 凭据管理器，由本机下载程序使用，AI 看不到。公开数据不需要账号。</p>
     <div class="grid g2" style="margin-top:12px">${D.dataAccounts.map(a => { const soon = a.expires && !a.expired && new Date(a.expires) - Date.now() < 7 * 864e5;
-      return `<div class="card"><div class="row spread"><h3>${esc(a.name)}</h3><span class="small">${!a.bound ? '⚪ 未绑定' : a.expired ? '❌ 已过期，请重新绑定' : '✅ 已绑定'}</span></div>
+      return `<div class="card"><div class="row spread"><h3>${esc(a.name)}</h3><span class="small">${!a.bound ? '⚪ 未绑定' : a.expired ? '❌ 已过期，请重新绑定' : a.problem ? '❌ 格式不对，请重新绑定' : '✅ 已绑定'}</span></div>
       ${a.use ? `<p class="small">${esc(a.use)}</p>` : ''}<p class="small muted">密钥只发送给 ${esc(a.hosts.join('、'))}${a.custom ? ' · ' + esc(AUTHS[a.auth]) + (a.param ? ' ' + esc(a.param) : '') : ''}</p>
-      ${a.hint ? `<p class="small muted">${esc(a.hint)}</p>` : ''}${a.expires ? `<p class="small" ${soon || a.expired ? 'style="color:var(--warn)"' : ''}>有效期至 ${esc(a.expires.slice(0, 10))}</p>` : ''}
+      ${a.problem ? `<p class="small" style="color:var(--warn)">${esc(a.problem)}</p>` : ''}${a.hint ? `<p class="small muted">${esc(a.hint)}</p>` : ''}${a.expires ? `<p class="small" ${soon || a.expired ? 'style="color:var(--warn)"' : ''}>有效期至 ${esc(a.expires.slice(0, 10))}</p>` : ''}
       <div class="row" style="margin-top:8px">${a.register ? `<button data-act="accountPage" data-id="${esc(a.id)}">打开注册页</button>` : ''}${a.key_url && !a.custom ? `<button data-act="accountPage" data-id="${esc(a.id)}" data-key="1">获取密钥</button>` : ''}
-        <button class="${a.bound && !a.expired ? '' : 'primary'}" data-act="bindKey" data-service="data:${esc(a.id)}">${a.bound ? '更换密钥' : '绑定密钥'}</button>
+        <button class="${a.bound && !a.expired && !a.problem ? '' : 'primary'}" data-act="bindKey" data-service="data:${esc(a.id)}">${a.bound ? '更换密钥' : '绑定密钥'}</button>
         ${a.custom ? `<button class="danger" data-act="removeAccount" data-id="${esc(a.id)}" data-name="${esc(a.name)}">删除网站</button>` : a.bound ? `<button class="danger" data-act="forgetKey" data-id="${esc(a.id)}" data-name="${esc(a.name)}">删除密钥</button>` : ''}</div></div>`; }).join('')}
     <div class="card"><h3>添加其他网站</h3><p class="small muted">适用于用固定密钥直接下载文件的网站。需要提交订单再等待的服务（如 Copernicus CDS、USGS M2M）暂不支持，请手动下载后放进项目的 01_Raw_Data。</p>
       <label>网站名称</label><input id="ac-name" maxlength="60"><label>下载链接的域名</label><input id="ac-host" placeholder="例：data.example.org">
@@ -484,7 +506,20 @@ document.addEventListener('click', async e => {
     if (note.length < 2) return toast('退回时请写明修改意见', true);
     return act({cmd: 'reject', id: runId, gate: t.dataset.gate, note, restart: $('#restart').value});
   }
-  if (['pause', 'resume', 'continueIssues'].includes(a)) return act({cmd: a, id: runId});
+  if (a === 'decide') {
+    const note = $('#note').value.trim();
+    if (note.length < 2) return toast('请先写下你的意见', true);
+    t.disabled = true;
+    const r = await act({cmd: 'decide', id: runId, note}, () => { if ($('#note')) $('#note').value = ''; });
+    if (!r) t.disabled = false;
+    return;
+  }
+  if (a === 'retryStep') {
+    if ($('#note').value.trim()) return toast('你已写了意见，请点「提交意见并继续」；不需要意见请先清空', true);
+    return act({cmd: 'resume', id: runId});
+  }
+  if (a === 'continueIssues') return act({cmd: a, id: runId, note: $('#note') ? $('#note').value.trim() : ''});
+  if (['pause', 'resume'].includes(a)) return act({cmd: a, id: runId});
   if (a === 'cancel') { if (confirm(detailData.run.revising ? '放弃本次修订，恢复为已验收的版本？这次修改的内容不保留。' : '终止后该运行不再继续（已有文件保留）。确认终止？')) act({cmd: 'cancel', id: runId}); return; }
   if (a === 'openProject') return act({cmd: 'open', id: runId, path: ''});
   if (a === 'saveRole') { const id = t.dataset.role; return act({cmd: 'role', role: id, note: $('#note-' + id).value}); }
@@ -498,7 +533,9 @@ document.addEventListener('click', async e => {
   }
 });
 document.addEventListener('change', async e => {
-  if (e.target.dataset.pick) { const t = e.target; if (!await act({cmd: 'rolePick', role: t.dataset.role, key: t.dataset.pick, value: t.value})) render(); return; }
+  if (e.target.dataset.pick) { const t = e.target, busy = D.runs.find(r => r.acting && r.acting.role === t.dataset.role);
+    if (busy && t.dataset.pick === 'role_provider' && !confirm(`${t.dataset.role} 正在执行「${busy.step_title}」（${EXEC[busy.acting.provider]}）。\n\n现在更换会停止当前执行，由新选择接着做，已写好的文件保留。确定更换？`)) return render();
+    if (!await act({cmd: 'rolePick', role: t.dataset.role, key: t.dataset.pick, value: t.value})) render(); return; }
   if (e.target.id === 'project') $('#newProject').disabled = e.target.value !== '__new';
 });
 setInterval(() => { if (['home', 'runs', 'run', 'budget', 'accounts'].includes(page) && !composing && (!document.activeElement.matches('textarea,input,select') || talkingNow())) load(true); }, 5000);

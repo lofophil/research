@@ -143,7 +143,7 @@ def record(s):
         out += ['还没有审核意见。', '']
     for n, d in enumerate(s.get('decisions', []), 1):
         gate = {'H1': 'H1 方向确认', 'H2': 'H2 成品验收'}.get(d['gate'], d['gate'])
-        out += [f'### {n}. {gate} · {dict(approve="批准", revise="修订成品").get(d["action"], "退回修改")} · {_when(d["time"])}', '', tidy(d.get('note') or '（无补充意见）'), '']
+        out += [f'### {n}. {gate} · {dict(approve="批准", revise="修订成品", answer="答复").get(d["action"], "退回修改")} · {_when(d["time"])}', '', tidy(d.get('note') or '（无补充意见）'), '']
     out += ['## 步骤', '', '| # | 步骤 | 角色 | 平台与模型 | 状态 | 完成时间 | 用时（分钟） | 结果摘要 |', '|---|---|---|---|---|---|---|---|']
     for st in expand(s['line']):
         r = s['steps'].get(st['id'], {})

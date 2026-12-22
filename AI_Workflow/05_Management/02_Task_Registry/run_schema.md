@@ -16,7 +16,9 @@
 | `feedback.<步骤>` | 待处理的返工意见（来自审查角色、C00 自动检查或 Phil），处理完成后清除 |
 | `gates.H1/H2` | Phil 的决定：`state`、`time`、`note` |
 | `revisions` | 每次修订的 `time`、`note`、`restart` 和上一版的 `publish`；`before` 是修订前的步骤状态，只在修订进行中保留，放弃时用来恢复 |
-| `decisions` | Phil 在 H1/H2 写过的全部意见（批准、退回与修订），最近 10 条写入后面每一步的提示 |
+| `answer` | Phil 对「需要你决定」的答复，C04 读取并安排后清除 |
+| `acting` / `swap` | 正在执行的角色、平台和模型 / 该角色已更换，等待停止当前执行 |
+| `decisions` | Phil 写过的全部意见（H1/H2 的批准、退回与修订，以及对「需要你决定」的答复），最近 10 条写入后面每一步的提示 |
 | `discussion` / `talk` | H1 讨论区的对话（`by`、`text`、`proposal`、`time`）/ 正在回答的标记 |
 | `references` | Phil 添加的参考资料（`name`、`path`、`sha256`、`time`），写入后面每一步的提示 |
 | `models` | 最近一次启动时检索到的两个平台的模型、推理强度和 CLI 版本；每步实际使用的模型在 `steps.*.model` |

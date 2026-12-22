@@ -6,7 +6,7 @@
 
 | 项目 | 分类 | 进度 |
 |---|---|---|
-| [MODIS 停止更新后 NSW 月度 C 因子的延续](projects/05_C_Factor/README.md) | C Factor 延续性分析 | 进行中，已完成 6/23 步 |
+| [MODIS 停止更新后 NSW 月度 C 因子的延续](projects/05_C_Factor/README.md) | C Factor 延续性分析 | 进行中，已完成 8/23 步 |
 
 网页版：https://ozatlas.github.io/zh/research/
 

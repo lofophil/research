@@ -78,8 +78,9 @@ class FakeAgent:
         if kind == 'diagnosis':
             out = Path(cwd) / '10_Quality_Control' / run / kind / f'{step}.json'
             out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_text(json.dumps(dict(root_cause='上游规格含糊', category='upstream', restart_step=self.diag.get(step),
-                                           fix_instructions='补全规格后重做', needs_phil=False)), encoding='utf-8')
+            say = self.diag.get(step)
+            out.write_text(json.dumps(dict(dict(root_cause='上游规格含糊', category='upstream', restart_step=None if isinstance(say, dict) else say,
+                                                fix_instructions='补全规格后重做', needs_phil=False), **(say if isinstance(say, dict) else {}))), encoding='utf-8')
             return dict(text='diagnosed', seconds=0.1)
         block = prompt.split('## 必须产出')[1].split('#')[0] if '## 必须产出' in prompt else ''  # a check only writes its verdict
         for line in block.strip().splitlines():
@@ -238,6 +239,150 @@ class EngineTest(unittest.TestCase):
         self.assertIn('C04', common.load_run(rid)['error'])
         pipeline.resume(rid)
         self.assertEqual(pipeline.run(rid, agent), 'WAITING_H2')
+
+    def blocked(self, step='architecture', line='S'):
+        rid, agent = self.start(line)
+        agent.skip[step] = 2
+        self.assertEqual(pipeline.run(rid, agent), 'BLOCKED')
+        return rid, agent
+
+    def test_phil_answers_and_the_run_goes_on(self):
+        import studio
+        rid, agent = self.blocked()
+        with self.assertRaises(ValueError):
+            pipeline.decide(rid, ' ')
+        seen = len(agent.prompts)
+        self.assertEqual(studio.handle(dict(cmd='decide', id=rid, note='选 A，先内部使用'))['status'], 'QUEUED')
+        with self.assertRaises(ValueError):
+            pipeline.decide(rid, '第二次点击')
+        self.assertEqual(pipeline.run(rid, agent), 'WAITING_H2')
+        read, redo = agent.prompts[seen], agent.prompts[seen + 1]
+        self.assertTrue('Phil 已经答复' in read and '选 A，先内部使用' in read)
+        self.assertIn('Phil 的原话：选 A，先内部使用', redo)
+        self.assertIn('C04 的安排：补全规格后重做', redo)
+        self.assertEqual([c[0] for c in agent.calls[seen:seen + 2]], ['diagnosis:architecture', 'architecture'])
+        s = common.load_run(rid)
+        self.assertNotIn('answer', s)
+        self.assertEqual([(d['action'], d['note']) for d in s['decisions'] if d['action'] == 'answer'], [('answer', '选 A，先内部使用')])
+        self.assertIn('决定', '\n'.join(pipeline.decisions_text(s)))
+        self.assertNotIn('Phil 已经答复', agent.prompts[-1])
+
+    def test_answer_that_concerns_an_earlier_step(self):
+        rid, agent = self.blocked('experiment', 'R')
+        n = len(agent.calls)
+        agent.diag['experiment'] = 'protocol'
+        pipeline.decide(rid, '不用融合产品，改协议')
+        self.assertEqual(pipeline.run(rid, agent), 'WAITING_H2')
+        self.assertEqual([c[0] for c in agent.calls[n:n + 2]], ['diagnosis:experiment', 'protocol'])
+        self.assertIn('不用融合产品，改协议', agent.prompts[n + 1])
+
+    def test_unclear_answer_leads_to_one_more_question(self):
+        rid, agent = self.blocked()
+        agent.diag['architecture'] = dict(needs_phil=True, phil_question='你说的 A 是哪一个？')
+        pipeline.decide(rid, '选 A')
+        self.assertEqual(pipeline.run(rid, agent), 'BLOCKED')
+        self.assertIn('你说的 A 是哪一个？', common.load_run(rid)['error'])
+        agent.diag.clear()
+        pipeline.decide(rid, '第一个')
+        self.assertEqual(pipeline.run(rid, agent), 'WAITING_H2')
+
+    def test_answer_is_kept_when_the_quota_is_used_up(self):
+        rid, agent = self.blocked()
+        common.save_settings(dict(switch=False))
+        self.addCleanup(common.save_settings, dict(switch=True))
+        pipeline.decide(rid, '选 B')
+        agent.limit_once = {'claude', 'codex'}
+        self.assertEqual(pipeline.run(rid, agent), 'PAUSED')
+        s = common.load_run(rid)
+        self.assertEqual((s['answer'], s['waiting_for']), ('选 B', 'quota'))
+        agent.limit_once.clear()
+        with common.edit_run(rid) as s:
+            s['resume_at'] = '2020-01-01T00:00:00+00:00'
+        pipeline.kick()
+        n = len(agent.calls)
+        self.assertEqual(pipeline.run(rid, agent), 'WAITING_H2')
+        self.assertEqual(agent.calls[n][0], 'diagnosis:architecture')
+
+    def test_going_on_with_issues_keeps_the_note(self):
+        rid, agent = self.blocked()
+        pipeline.accept_issues(rid, '缺的图以后再补')
+        self.assertEqual(common.load_run(rid)['decisions'][-1]['note'], '缺的图以后再补')
+
+    def test_role_changed_while_it_is_working(self):
+        import studio
+        self.picks()
+        rid, agent = self.start('S')
+        done = []
+
+        def invoke(provider, prompt, cwd, **kw):
+            if '（architecture）' in prompt and '# 本步骤' in prompt and not done:
+                s = common.load_run(rid)
+                done.append((s['acting']['role'], s['acting']['provider'], provider))
+                other = cli.peer(provider)
+                studio.handle(dict(cmd='rolePick', role='S01', key='role_provider', value=other))  # not the one at work
+                self.assertNotIn('swap', common.load_run(rid))
+                studio.handle(dict(cmd='rolePick', role='S02', key='role_provider', value=provider))  # the one at work already
+                self.assertNotIn('swap', common.load_run(rid))
+                self.assertIn('马上', studio.handle(dict(cmd='rolePick', role='S02', key='role_provider', value=other))['message'])
+                self.assertTrue(common.load_run(rid)['swap'])
+                raise cli.Swapped()
+            return agent(provider, prompt, cwd, **kw)
+        self.assertEqual(pipeline.run(rid, invoke), 'WAITING_H2')
+        self.assertEqual(done[0][:2], ('S02', done[0][2]))
+        self.assertEqual(self.providers(agent, 'architecture')[0], cli.peer(done[0][2]))
+        self.assertIn('Phil 中途更换了本角色的模型', next(p for p in agent.prompts if '# 本步骤' in p and '（architecture）' in p))
+        s = common.load_run(rid)
+        self.assertFalse({'swap', 'acting'} & set(s))
+        self.assertEqual(s['steps']['architecture']['attempts'], 1)
+
+    def test_role_changed_while_waiting_for_the_old_platform(self):
+        import studio
+        self.picks({'S02': 'codex'}, {'S02': 'off'})
+        rid, agent = self.start('S')
+        agent.limit_once = {'codex'}
+        self.assertEqual(pipeline.run(rid, agent), 'PAUSED')
+        self.assertTrue(common.load_run(rid)['resume_at'])
+        self.assertIn('继续', studio.handle(dict(cmd='rolePick', role='S02', key='role_provider', value='claude'))['message'])
+        s = common.load_run(rid)
+        self.assertEqual((s['status'], s.get('resume_at')), ('QUEUED', None))
+        self.assertEqual(pipeline.run(rid, agent), 'WAITING_H2')
+        self.assertEqual(self.providers(agent, 'architecture')[-1], 'claude')
+
+    def test_choice_counts_more_than_a_planned_correction(self):
+        import studio
+        self.picks()
+        rid, agent = self.start('S')
+        with common.edit_run(rid) as s:
+            s['steps']['architecture'].update(cross_to='codex', cross_from='claude')
+        plan = lambda: next(x for x in studio.detail(rid)['steps'] if x['id'] == 'architecture')['plan']
+        self.assertEqual(plan(), dict(provider='codex', model=None))
+        studio.handle(dict(cmd='rolePick', role='S02', key='role_provider', value='claude:sonnet'))
+        self.assertEqual(plan(), dict(provider='claude', model='sonnet'))
+        with common.edit_run(rid) as s:  # left by an engine that did not know the choice
+            s['steps']['architecture'].update(cross_to='codex', cross_from='claude')
+        studio.handle(dict(cmd='rolePick', role='S02', key='role_cross', value='off'))
+        self.assertNotIn('cross_to', common.load_run(rid)['steps']['architecture'])
+        self.assertEqual(pipeline.run(rid, agent), 'WAITING_H2')
+        self.assertEqual(self.providers(agent, 'architecture'), ['claude'])
+
+    def test_a_replaced_agent_is_really_stopped(self):
+        import time
+        keep = cli.auth_status, cli.pick, cli.command, cli.STOP_POLL, cli._env
+        cli.auth_status, cli.STOP_POLL, cli._env = lambda p: (True, ''), 0.1, lambda: dict(os.environ)
+        cli.pick = lambda p, m=None: dict(exe='x', model='m', effort='e')
+        mark = common.ROOT / 'proj' / 'late.txt'
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        child = f"import time; time.sleep(4); open({str(mark)!r}, 'w').write('x')"
+        cli.command = lambda *a: [sys.executable, '-I', '-c', f'import subprocess, sys; sys.stdin.read(); subprocess.run([sys.executable, "-I", "-c", {child!r}])']
+        try:
+            t = time.monotonic()
+            with self.assertRaises(cli.Swapped):
+                cli.invoke('claude', '任务', mark.parent, stop=lambda: time.monotonic() - t > 1)
+            self.assertLess(time.monotonic() - t, 3.5)
+            time.sleep(max(0, 5 - (time.monotonic() - t)))
+            self.assertFalse(mark.exists())  # its own child processes are gone too
+        finally:
+            cli.auth_status, cli.pick, cli.command, cli.STOP_POLL, cli._env = keep
 
     def test_cross_fix_waits_when_other_platform_disabled(self):
         rid, agent = self.start('S')
@@ -641,7 +786,7 @@ class EngineTest(unittest.TestCase):
         def select(p, refresh=False):
             asked.append((p, refresh))
             return dict(exe='x', version='9', model='best-' + p, effort='xhigh')
-        cli.select, cli.invoke = select, agent
+        cli.select, cli.invoke = select, lambda *a, stop=None, **k: agent(*a, **k)
         try:
             self.assertEqual(pipeline.run(rid), 'WAITING_H1')
             self.assertEqual(asked, [('claude', True), ('codex', True)])

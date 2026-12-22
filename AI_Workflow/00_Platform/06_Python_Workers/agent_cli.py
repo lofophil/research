@@ -1,7 +1,7 @@
 """Subscription agent gateway: runs Claude Code or Codex as a working agent inside one project folder.
 
 No API keys and no paid endpoints: both CLIs use the existing logged-in subscriptions."""
-import os, re, json, glob, subprocess, tempfile, time
+import os, re, json, glob, subprocess, tempfile, threading, time
 from datetime import datetime, timedelta
 from pathlib import Path
 from common import ROOT, LOGS, registry, settings, read_json, write_json, file_lock
@@ -12,12 +12,19 @@ CONDA = Path(r'C:\ProgramData\miniconda3')
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
+STOP_POLL = 3.0
+
+
 def peer(p):
     return PROVIDERS[1 - PROVIDERS.index(p)]
 
 
 class Paused(Exception):
     """Stop this step without blaming the content (quota, login, service)."""
+
+
+class Swapped(Exception):
+    """Phil gave this role to another model while it was working; the engine starts the work again with the new one."""
 
 
 class Later(Paused):
@@ -334,8 +341,8 @@ def command(provider, cwd, network, use, read=None):
     return cmd
 
 
-def invoke(provider, prompt, cwd, *, network=False, timeout=1800, log=None, read=None, model=None):
-    """Run one agent step. Returns {'text','seconds'}; raises Limit / ServiceError."""
+def invoke(provider, prompt, cwd, *, network=False, timeout=1800, log=None, read=None, model=None, stop=None):
+    """Run one agent step. Returns {'text','seconds'}; raises Limit / ServiceError, or Swapped once stop() is true."""
     if provider not in PROVIDERS:
         raise ServiceError(provider, 'cli', '未知平台')
     if re.search(r'sk-[\w-]{10,}|sk_(?:live|test)_\w{8,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|bearer\s+\w|(?:password|api[_ ]?key)\s*[:=]\s*\S', prompt, re.I):
@@ -357,12 +364,25 @@ def invoke(provider, prompt, cwd, *, network=False, timeout=1800, log=None, read
                    PIP_CACHE_DIR=str(cache / 'pip'), MPLCONFIGDIR=str(cache / 'matplotlib'))
         proc = subprocess.Popen(cmd, cwd=str(cwd), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, creationflags=NO_WINDOW)
+        ended, swapped = threading.Event(), []
+
+        def watch():
+            while not ended.wait(STOP_POLL):
+                if stop():
+                    swapped.append(True)
+                    return _kill(proc)
+        if stop:
+            threading.Thread(target=watch, daemon=True).start()
         try:
             out, err = proc.communicate(prompt.encode('utf-8'), timeout=timeout)
         except subprocess.TimeoutExpired:
             _kill(proc)
             proc.communicate()
             raise ServiceError(provider, 'timeout', f'超过 {timeout} 秒未完成，已停止该步骤')
+        finally:
+            ended.set()
+        if swapped:
+            raise Swapped()
         seconds = round(time.monotonic() - start, 1)
         out_t, err_t = out.decode('utf-8', 'replace'), err.decode('utf-8', 'replace')
         text, usage = '', dict(input_tokens=0, output_tokens=0, cached_tokens=0, cost_usd=0.0, model=use['model'], effort=use['effort'])

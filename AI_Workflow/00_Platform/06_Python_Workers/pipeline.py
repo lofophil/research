@@ -374,16 +374,75 @@ def budget_gate(s, provider, reg):
 
 # ---------------------------------------------------------------- prompt
 
+def out_of_quota(s, p):
+    t, until = s.get('limited', {}).get(p), s.get('limited_until', {}).get(p)
+    if until:
+        return datetime.now().astimezone() < datetime.fromisoformat(until)
+    return bool(t) and datetime.now().astimezone() - datetime.fromisoformat(t) < timedelta(hours=registry()['budget']['window_hours'])
+
+
+def planned(s, step, st):
+    """(platform, model or None = strongest) that makes the next version of this step, as far as it is known now."""
+    if step['kind'] not in ('work', 'review'):
+        return None, None
+    role, rec = roles()[step['role']], s['steps'].get(step['id'], {})
+    if step.get('solo') or rec.get('cross_to'):
+        p = step.get('solo') or rec['cross_to']
+    elif step['kind'] == 'review':
+        p = review_platform(step, {x['id']: x for x in expand(s['line'], st=st)}, {x: s['steps'].get(x, {}).get('provider') for x in step['reviews']}, st)
+    else:
+        p = role_choice(st, role)[0] or role['executor']
+    mine, model = role_choice(st, role)
+    return p, model if p == mine else None
+
+
+def roles_changed(ids, old):
+    """Phil picked other models on the role page: every open run uses them at once, also the step that is working now.
+    Returns (runs whose working agent is replaced, runs that no longer wait for the quota of the old platform)."""
+    new, reg, swapped, resumed = settings(), registry(), [], []
+    known = roles(reg)
+    ids = {i for i in ids if role_choice(old, known[i]) != role_choice(new, known[i]) or cross_policy(new, known[i], role_choice(new, known[i])[0] or known[i]['executor']) == 'off'}
+    for r in list_runs() if ids else []:
+        if r['status'] in FINAL:
+            continue
+        with edit_run(r['id']) as s:
+            if s['status'] in FINAL:
+                continue
+            steps, now_working = expand(s['line'], reg, new), s.get('acting') if alive(s) else None
+            for st in steps:
+                rec = s['steps'].get(st['id'], {})
+                if st.get('role') in ids and rec.get('status') != 'done':
+                    rec.pop('cross_to', None)  # his choice counts more than the platform the engine had chosen for a correction
+                    rec.pop('cross_from', None)
+            if s['cursor'] >= len(steps):
+                continue
+            step = steps[s['cursor']]
+            if now_working and now_working['role'] in ids and not s.get('swap'):
+                if now_working['role'] == step.get('role'):
+                    want = planned(s, step, new)
+                else:  # a check or a diagnosis: the default keeps the platform that is working
+                    p, model = role_choice(new, known[now_working['role']])
+                    if now_working['role'] == 'C02' and p != now_working['provider']:
+                        p = None  # which platform checks follows from who made the product
+                    want = (p, model) if p else (now_working['provider'], None)
+                same = want == (now_working['provider'], now_working.get('model'))
+                if not same and new.get(want[0]) and not (want[0] != now_working['provider'] and out_of_quota(s, want[0])):
+                    s['swap'] = True
+                    event(s, f'Phil 更换了 {now_working["role"]}：正在停止 {label(now_working["provider"])}，改由 {label(want[0])} 接着做', step['id'])
+                    swapped.append(s['id'])
+            elif s['status'] == 'PAUSED' and s.get('waiting_for') == 'quota' and s.get('resume_at') and step.get('role') in ids and not out_of_quota(s, planned(s, step, new)[0]):
+                s.pop('resume_at')
+                s.update(status='QUEUED', error=None)
+                event(s, f'Phil 更换了 {step["role"]}：改由 {label(planned(s, step, new)[0])} 执行，不再等待额度，自动继续', step['id'])
+                resumed.append(s['id'])
+    if resumed:
+        kick()
+    return swapped, resumed
+
+
 def provider_for(s, step, role, st):
     enabled = {p: bool(st.get(p)) for p in cli.PROVIDERS}
-    limited = s.get('limited', {})
-
-    def recently_limited(p):
-        t, until = limited.get(p), s.get('limited_until', {}).get(p)
-        if until:
-            return datetime.now().astimezone() < datetime.fromisoformat(until)
-        return bool(t) and datetime.now().astimezone() - datetime.fromisoformat(t) < timedelta(hours=registry()['budget']['window_hours'])
-
+    recently_limited = lambda p: out_of_quota(s, p)
     rec = s['steps'][step['id']]
     if step.get('solo'):  # never handed to the other platform, also not when the quota is used up
         if not enabled[step['solo']]:
@@ -435,8 +494,8 @@ def decisions_text(s):
     said = s.get('decisions', [])[-10:]
     if not said:
         return []
-    return ['# Phil 在人工关卡写下的要求（一直有效；与立项书或方向方案冲突时以此为准，彼此冲突时以较晚的为准；与本步无关的可忽略）\n'
-            + '\n'.join(f'- [{d["gate"]} {dict(approve="批准", revise="修订").get(d["action"], "退回")} {d["time"][:16]}] {d["note"]}' for d in said)]
+    return ['# Phil 写下的要求（一直有效；与立项书或方向方案冲突时以此为准，彼此冲突时以较晚的为准；与本步无关的可忽略）\n'
+            + '\n'.join(f'- [{d["gate"]} {dict(approve="批准", revise="修订", answer="决定").get(d["action"], "退回")} {d["time"][:16]}] {d["note"]}' for d in said)]
 
 
 def references_text(s):
@@ -595,7 +654,7 @@ def build_check_prompt(s, step, res, reg):
     return '\n\n'.join(lines)
 
 
-def build_diagnosis_prompt(s, step, reg, allowed):
+def build_diagnosis_prompt(s, step, reg, allowed, answer=None):
     role = roles(reg)['C04']
     spec = reg['lines'][s['line']]
     rec = s['steps'][step['id']]
@@ -608,6 +667,10 @@ def build_diagnosis_prompt(s, step, reg, allowed):
         ('审查意见：\n' + '\n'.join(f'- [{i.get("severity")}→{i.get("step")}] {i.get("detail")}' for i in (rec.get('verdict') or {}).get('issues', [])[:12])) if rec.get('verdict') else '',
         '相关事件：\n' + '\n'.join(f'- {x["time"][11:16]} {x["text"]}' for x in tried),
         f'智能体提示与回复在 12_Logs/{s["id"]}/agents/，步骤报告在 10_Quality_Control/{s["id"]}/。请实际打开这些文件、上游产物与失败产物再判断。',
+        (f'# Phil 已经答复（这次的任务）\n上次停下时写给他的问题：\n{(s.get("diagnosis", {}).get(step["id"]) or {}).get("phil_question") or "见上面最后一次的问题"}\n\nPhil 的原话：\n{answer}\n\n'
+         '先读懂答复，再决定从哪一步接着做，必须按他的答复执行，不要再问同一个问题。答复改变了上游的安排（例如换方案、缩小范围）时，从最早需要修改的上游步骤重做；否则从当前步骤接着做。'
+         'restart_step 必须填写。fix_instructions 写清：答复的意思、要做什么、哪些已完成的部分保留不动。不得把他的答复理解得比原话更宽。'
+         '只有答复无法执行或自相矛盾时才写 needs_phil=true，并在 phil_question 里说明还缺什么。') if answer else '',
         '# 完成方式\n只写诊断，不修改任何产物。把结论写到 ' + report + '（UTF-8 JSON）：\n'
         '{"root_cause":"根因","category":"input|upstream|tooling|capability|transient",'
         f'"restart_step":"从哪一步重做，限 {"、".join(allowed)}，无法通过重做解决时为 null",'
@@ -639,6 +702,11 @@ def call_agent(s, step, role, provider, may_switch, prompt_of, log, reg, invoke)
             log.parent.mkdir(parents=True, exist_ok=True)
             log.with_suffix('.prompt.md').write_text(prompt, encoding='utf-8')
             pick = dict(model=model) if model and p == mine else {}  # otherwise the strongest model of that platform
+            with edit_run(s['id']) as live:
+                live.pop('swap', None)
+                live['acting'] = dict(role=role['id'], provider=p, model=pick.get('model'), step=step['id'], since=now())
+            if invoke is cli.invoke:
+                pick['stop'] = lambda: bool(load_run(s['id']).get('swap'))
             if role.get('gpu'):
                 with file_lock(GPU_LOCK, timeout=86400):
                     out = invoke(p, prompt, log.parents[3], network=bool(role.get('network')), timeout=timeout, log=log, **pick)
@@ -655,6 +723,9 @@ def call_agent(s, step, role, provider, may_switch, prompt_of, log, reg, invoke)
                 live.setdefault('limited_until', {})[p] = until
                 event(live, f'{label(p)} 额度不足：{e}' + ('，切换到另一平台继续' if p != candidates[-1] else ''), step['id'])
             continue
+        finally:
+            with edit_run(s['id']) as live:
+                live.pop('acting', None)
         u = out.get('usage') or {}
         entry = dict(time=now(), run=s['id'], line=s['line'], step=step['id'], role=role['id'], provider=p,
                      seconds=out.get('seconds', 0), input_tokens=u.get('input_tokens', 0), output_tokens=u.get('output_tokens', 0),
@@ -735,7 +806,7 @@ def diagnosis_choices(steps, step):
     return [x['id'] for x in steps[lo:step['index'] + 1] if x['kind'] == 'work']
 
 
-def do_diagnosis(s, step, reg, st, invoke):
+def do_diagnosis(s, step, reg, st, invoke, answer=None):
     steps = expand(s['line'], reg)
     allowed = diagnosis_choices(steps, step)
     rec = s['steps'][step['id']]
@@ -748,17 +819,23 @@ def do_diagnosis(s, step, reg, st, invoke):
         provider = last
     elif mode != 'check' and step['kind'] == 'review':  # a module without cross-validation is not handed to the other platform
         provider = steps[step_index(steps, step['reviews'][0])].get('solo') or provider
+    free = bool(answer and st.get('switch') and st.get(cli.peer(provider)) and not role_choice(st, roles(reg)['C04'])[0])  # any platform can read an answer
+    if free and (not st.get(provider) or out_of_quota(s, provider)):
+        provider = cli.peer(provider)
     if not st.get(provider):
         raise cli.Paused(f'C04 诊断需要 {label(provider)}，该平台已停用')
     role = roles(reg)['C04']
     cwd = safe(ROOT / s['project'])
-    log = safe(cwd / '12_Logs' / s['id'] / 'agents' / f'{step["index"]:02d}_{step["id"]}.diagnosis{s.get("diagnosed", {}).get(step["id"], 0)}.log')
+    log = safe(cwd / '12_Logs' / s['id'] / 'agents' / f'{step["index"]:02d}_{step["id"]}.{"answer" if answer else "diagnosis"}{len(s.get("decisions", [])) if answer else s.get("diagnosed", {}).get(step["id"], 0)}.log')
+    old = safe(cwd / '10_Quality_Control' / s['id'] / 'diagnosis' / f'{step["id"]}.json')
+    if answer and old.exists():
+        old.replace(old.with_name(f'{step["id"]}.before_answer{len(s.get("decisions", []))}.json'))
     diag_step = dict(step, id=step['id'])
-    p, out = call_agent(s, diag_step, role, provider, False, lambda prov: build_diagnosis_prompt(s, step, reg, allowed), log, reg, invoke)
+    p, out = call_agent(s, diag_step, role, provider, free and bool(st.get(cli.peer(provider))), lambda prov: build_diagnosis_prompt(s, step, reg, allowed, answer), log, reg, invoke)
     path = safe(cwd / '10_Quality_Control' / s['id'] / 'diagnosis' / f'{step["id"]}.json')
     diag = read_json(path) if path.exists() else None
     if not isinstance(diag, dict):
-        diag = dict(root_cause='C04 未写出诊断文件：' + out.get('text', '')[:300], restart_step=None, needs_phil=True)
+        diag = dict(root_cause='C04 未写出诊断文件：' + out.get('text', '')[:300], restart_step=None, needs_phil=True, invalid=True)
     diag['provider'] = p
     diag['allowed'] = allowed
     return diag
@@ -783,6 +860,12 @@ def do_fetch(s, steps, step):
 
     def progress(p):
         with edit_run(s['id']) as live:
+            before = {n['id']: n for n in (live.get('download') or {}).get('need') or []}
+            after = {n['id']: n for n in p['need']}
+            for a in after.keys() - before.keys():
+                event(live, f'{after[a]["name"]}：{after[a]["why"]}。其余数据继续下载', step['id'])
+            for a in before.keys() - after.keys():
+                event(live, f'{before[a]["name"]} 的密钥已更新，继续下载', step['id'])
             live['download'] = p
     out = downloader.fetch(base, data, skip=skip, stop=stop, progress=progress)
     if out['reason'] == 'stopped':
@@ -980,6 +1063,27 @@ def apply_diagnosis(s, steps, step, diag, limits):
     return False
 
 
+def apply_answer(s, steps, step, diag):
+    """Phil answered a blocked step and C04 has read it: redo from the step the answer concerns. False = one more question."""
+    note = s.pop('answer')
+    s.setdefault('diagnosis', {})[step['id']] = {k: diag.get(k) for k in ('root_cause', 'category', 'restart_step', 'fix_instructions', 'needs_phil', 'phil_question', 'provider')}
+    if diag.get('needs_phil') and diag.get('phil_question') and not diag.get('invalid'):
+        s.update(status='BLOCKED', error=f'C04 已读你的意见，还需要你说明：{diag["phil_question"]}')
+        event(s, s['error'], step['id'])
+        return False
+    target = diag.get('restart_step') if diag.get('restart_step') in diag.get('allowed', []) else step['id']
+    start = step_index(steps, target)
+    reset_from(s, steps, start, step['index'])
+    s['rounds'].pop(step['id'], None)
+    s.get('diagnosed', {}).pop(step['id'], None)
+    said = f'Phil 的原话：{note}\n先读原路径上已有的产物，已完成且不受影响的部分保留，在此基础上继续。'
+    if diag.get('fix_instructions') and not diag.get('invalid'):
+        said += f'\nC04 的安排：{diag["fix_instructions"]}'[:2500]
+    s['feedback'].setdefault(target, []).append({'from': 'C00 转达 Phil 的决定', 'text': said, 'time': now()})
+    event(s, f'C04 已读你的意见（{label(diag["provider"])}）→ 从「{steps[start]["title"]}」继续，由 {label(planned(s, steps[start], settings())[0] or "local")} 执行', step['id'])
+    return True
+
+
 def run(run_id, invoke=None):
     invoke = invoke or cli.invoke
     lock_path = run_path(run_id).with_suffix('.runner')
@@ -1051,12 +1155,33 @@ def run(run_id, invoke=None):
                     s['status'] = 'WAITING_' + step['gate']
                     event(s, f'等待 Phil：{reg["human_gates"][step["gate"]]["name"]}', step['id'])
                     return s['status']
-                rec.update(status='running', started=now(), attempts=rec.get('attempts', 0) + 1)
                 s['current'] = step['id']
-                event(s, f'{step["title"]} 开始 · {step.get("role")}' + (f' · 交叉修改（{label(rec["cross_to"])}）' if rec.get('cross_to') else ''), step['id'])
+                answer = s.get('answer')
+                if not answer:
+                    if step.get('solo'):  # Phil has since turned cross-validation off
+                        rec.pop('cross_to', None)
+                        rec.pop('cross_from', None)
+                    rec.update(status='running', started=now(), attempts=rec.get('attempts', 0) + 1)
+                    who = planned(s, step, settings())[0]
+                    event(s, f'{step["title"]} 开始 · {step.get("role")}' + (f' · 交叉修改（{label(who)}）' if rec.get('cross_to') else f' · {label(who)}' if who else ''), step['id'])
                 snapshot = copy.deepcopy(s)
             notify(run_id, 'step')
             st = settings()
+            if answer:
+                try:
+                    diag = do_diagnosis(snapshot, step, reg, st, invoke, answer)
+                except cli.Swapped:
+                    continue
+                except cli.Paused as e:  # the answer stays and is read when the run goes on
+                    with edit_run(run_id) as s:
+                        pause_for(s, e, '已收到你的意见，读取时暂停：' + str(e))
+                    return 'PAUSED'
+                with edit_run(run_id) as s:
+                    ok = apply_answer(s, steps, step, diag)
+                notify(run_id, 'diagnosis')
+                if not ok:
+                    return 'BLOCKED'
+                continue
             try:
                 if step['kind'] == 'package':
                     res = do_package(snapshot, steps, step)
@@ -1073,6 +1198,13 @@ def run(run_id, invoke=None):
                             s['steps'][step['id']]['unchecked'] = res
                             event(s, f'{step["title"]} 由 {label(res["provider"])} 完成，交 {label(cli.peer(res["provider"]))} 复核', step['id'])
                         res = do_check(snapshot, step, res, reg, st, invoke)
+            except cli.Swapped:
+                with edit_run(run_id) as s:
+                    r = s['steps'][step['id']]
+                    r.update(status='pending', attempts=max(r['attempts'] - 1, 0))
+                    if not r.get('unchecked'):
+                        s['feedback'].setdefault(step['id'], []).append({'from': 'C00', 'text': 'Phil 中途更换了本角色的模型。原路径上可能有上一位没写完的文件，先核对，可用的部分保留，接着完成。', 'time': now()})
+                continue
             except cli.Paused as e:
                 with edit_run(run_id) as s:
                     r = s['steps'][step['id']]
@@ -1093,7 +1225,12 @@ def run(run_id, invoke=None):
                 return snapshot['status']
             if outcome == 'diagnose':
                 try:
-                    diag = do_diagnosis(snapshot, step, reg, settings(), invoke)
+                    while True:
+                        try:
+                            diag = do_diagnosis(snapshot, step, reg, settings(), invoke)
+                            break
+                        except cli.Swapped:
+                            pass
                 except cli.Paused as e:
                     with edit_run(run_id) as s:
                         s['steps'][step['id']].update(status='pending', attempts=0)
@@ -1404,8 +1541,25 @@ def skip_data(run_id, item):
     return load_run(run_id)
 
 
-def accept_issues(run_id):
+def decide(run_id, note):
+    """BLOCKED: Phil answers in his own words. C04 reads the answer first, then the run goes on from the step it concerns."""
+    note = decision_note(note)
+    if len(note) < 2:
+        raise ValueError('请先写下你的意见')
+    with edit_run(run_id) as s:
+        if s['status'] != 'BLOCKED':
+            raise ValueError('该项已处理，请刷新')
+        step = expand(s['line'])[s['cursor']]
+        record_decision(s, step['title'], 'answer', note)
+        s.update(status='QUEUED', error=None, pause=False, answer=note)
+        event(s, f'Phil 的意见：{note[:300]}', step['id'])
+    kick()
+    return load_run(run_id)
+
+
+def accept_issues(run_id, note=''):
     """BLOCKED: let the run continue past the failing step, keeping the issues for H2."""
+    note = decision_note(note)
     with edit_run(run_id) as s:
         if s['status'] != 'BLOCKED':
             raise ValueError('只有阻断状态可以带问题继续')
@@ -1417,6 +1571,7 @@ def accept_issues(run_id):
         for p in rec.get('problems') or []:
             s['open_issues'].append(dict(step=step['id'], severity='major', detail=str(p)[:500]))
         rec['status'] = 'done'
+        record_decision(s, step['title'], 'answer', note)
         s['cursor'] = step['index'] + 1
         s.update(status='QUEUED', error=None)
         event(s, f'Phil 同意「{step["title"]}」带遗留问题继续', step['id'])

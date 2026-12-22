@@ -17,8 +17,8 @@ import services
 MAP = ROOT / '05_Management/01_Agent_Registry/paperclip.json'
 SYNC = REGISTRY / 'sync'
 STATUS = {'QUEUED': 'todo', 'RUNNING': 'in_progress', 'WAITING_H1': 'in_review', 'WAITING_H2': 'in_review',
-          'PAUSED': 'backlog', 'BLOCKED': 'blocked', 'ACCEPTED': 'done', 'CANCELLED': 'cancelled'}
-STEP = {'pending': 'todo', 'running': 'in_progress', 'done': 'done', 'failed': 'blocked', 'waiting': 'in_review'}
+          'PAUSED': 'backlog', 'BLOCKED': 'in_review', 'ACCEPTED': 'done', 'CANCELLED': 'cancelled'}
+STEP = {'pending': 'todo', 'running': 'in_progress', 'done': 'done', 'failed': 'in_review', 'waiting': 'in_review'}  # 'blocked' is refused by Paperclip unless another ticket blocks it
 SLEEP = {'heartbeat': {'enabled': False, 'wakeOnDemand': False, 'intervalSec': 0}}  # Paperclip must never run a role
 
 

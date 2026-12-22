@@ -31,7 +31,7 @@ def summary(s, steps_by_line):
                 step=cur['id'], step_title=cur['title'], role=cur.get('role'), done=done, total=len(steps),
                 resume_at=s.get('resume_at') if s['status'] == 'PAUSED' else None, waiting_for=s.get('waiting_for'),
                 need=len(s.get('need') or []) if s['status'] == 'PAUSED' else 0, download=s.get('download') if s.get('current') == 'download' and s['status'] == 'RUNNING' else None, updated=s.get('updated'), created=s['created'], error=s.get('error'),
-                issues=len(s.get('open_issues', [])), pause=s.get('pause', False))
+                issues=len(s.get('open_issues', [])), pause=s.get('pause', False), acting=s.get('acting') if pipeline.alive(s) else None)
 
 
 def read_text(project, rel, limit=TEXT_LIMIT):
@@ -77,9 +77,11 @@ def detail(run_id):
     steps = expand(s['line'])
     reg = registry()
     names = {r['id']: r['name'] for r in reg['roles']}
-    view = []
+    view, picked = [], settings()
     for st in steps:
         rec = dict(s['steps'].get(st['id'], {}))
+        if rec.get('status') != 'done' and st['kind'] in ('work', 'review'):
+            rec['plan'] = dict(zip(('provider', 'model'), pipeline.planned(s, st, picked)))
         prefix = s['project'] + '/'
         files = [o['path'][len(prefix):] if o['path'].startswith(prefix) else o['path'] for o in rec.pop('outputs', [])]
         view.append(dict(rec, id=st['id'], title=st['title'], kind=st['kind'], role=st.get('role'), gate=st.get('gate'),
@@ -101,6 +103,11 @@ def detail(run_id):
     s = {k: v for k, v in s.items() if k != 'usage_log'}
     return dict(sync=sync, board=integrations.link(run_id), preview=preview, run=dict(s, alive=pipeline.alive(s), revising=pipeline.revising(s), online=list(publisher.online(s)), talking=pipeline.talking(s)), steps=view, docs=gate_docs(s, steps), product=product,
                 choices=choices)
+
+
+def swap_text(result):
+    swapped, resumed = result
+    return '，正在执行的步骤马上由新选择接着做' if swapped else '，等待额度的任务已改用新选择并继续' if resumed else '，运行中的任务从下一次执行起使用'
 
 
 def handle(q):
@@ -171,8 +178,11 @@ def handle(q):
     if cmd in ('pause', 'resume', 'cancel'):
         s = getattr(pipeline, cmd)(q['id'])
         return dict(ok=True, status=s['status'], message={'pause': '已取消自动继续' if s['status'] == 'PAUSED' else '已请求暂停', 'resume': '已继续', 'cancel': '已放弃修订，恢复为已验收的版本' if s['status'] == 'ACCEPTED' else '已终止'}[cmd])
+    if cmd == 'decide':
+        s = pipeline.decide(q['id'], q.get('note', ''))
+        return dict(ok=True, status=s['status'], message='已收到你的意见，AI 读取后继续')
     if cmd == 'continueIssues':
-        s = pipeline.accept_issues(q['id'])
+        s = pipeline.accept_issues(q['id'], q.get('note', ''))
         return dict(ok=True, status=s['status'], message='已带遗留问题继续')
     if cmd == 'addProject':
         pid = add_project(q['line'], q['name'])
@@ -197,13 +207,15 @@ def handle(q):
         allowed = {'role_provider': [o['value'] for o in pipeline.cli.model_options()], 'role_cross': list(CROSS)}
         if not role or key not in allowed or value and value not in allowed[key]:
             raise ValueError('该选项不可用，请刷新后重选')
-        picked = dict(settings()[key])
+        old = settings()
+        picked = dict(old[key])
         picked.pop(rid, None) if not value else picked.__setitem__(rid, value)
         save_settings({key: picked})
-        return dict(ok=True, message=f'{rid} 已保存，对之后开始的步骤生效')
+        return dict(ok=True, message=f'{rid} 已更换' + swap_text(pipeline.roles_changed([rid], old)))
     if cmd == 'rolesDefault':
+        old = settings()
         save_settings(dict(role_provider={}, role_cross={}))
-        return dict(ok=True, message='全部角色已恢复默认')
+        return dict(ok=True, message='全部角色已恢复默认' + swap_text(pipeline.roles_changed({*old['role_provider'], *old['role_cross']}, old)))
     if cmd == 'open':
         if q.get('id'):
             s = load_run(q['id'])

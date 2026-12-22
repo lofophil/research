@@ -1,6 +1,6 @@
 {
   "schema": "ai-workflow-agents/4",
-  "version": "4.8.1",
+  "version": "4.9.0",
   "date": "2026-12-22",
   "owner": "Phil",
   "principle": "Phil 只提出问题与产品目标（H1 方向确认）并验收最终成品、选择发布渠道（H2）。其余步骤由 AI 角色按流水线自主完成；每个角色的模型和交叉验证方式由 Phil 在工作台「角色团队」选择；未改动时使用默认分工，其中 Codex 完成的产物都由 Claude Code 复核。",
@@ -2402,6 +2402,7 @@
         "ladsweb.modaps.eosdis.nasa.gov"
       ],
       "auth": "bearer",
+      "format": "jwt",
       "register": "https://urs.earthdata.nasa.gov/users/new",
       "key_url": "https://urs.earthdata.nasa.gov/",
       "hint": "登录后点 Generate Token，再点 Show Token 复制。令牌 60 天有效，到期后重新生成并绑定",
