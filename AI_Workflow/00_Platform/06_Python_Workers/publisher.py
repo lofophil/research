@@ -2,15 +2,16 @@
 GitHub Release and the OzAtlas website.
 
 Nothing is sent unless Phil ticked the channel at H2. The approval freezes the exact text and SHA-256 of every file;
-publish_run() re-checks them against the archived copy in 11_Products. Only new paths are added, nothing is overwritten.
+publish_run() re-checks them against the archived copy in 11_Products. New products only add new paths. A revision that
+Phil approved at H2 replaces the pages of its own earlier version, never anything else and never a file edited on GitHub.
 
 States: PENDING → SENDING → SCHEDULED | SUBMITTED | ONLINE, or FAILED (safe to retry) / UNKNOWN (check remotely first)."""
-import sys, os, re, json, base64, hashlib
+import sys, os, re, json, base64, copy, hashlib, posixpath
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit, quote
-from common import ROOT, registry, settings, load_run, edit_run, list_runs, now, safe, sha, read_json, file_lock, RUNS, REGISTRY
+from common import ROOT, registry, settings, load_run, edit_run, list_runs, projects, product_dir, now, safe, sha, read_json, file_lock, RUNS, REGISTRY
 import keys
 
 PLATFORM = {'youtube': 'youtube', 'x': 'twitter', 'facebook': 'facebook', 'instagram': 'instagram', 'tiktok': 'tiktok'}
@@ -116,6 +117,48 @@ def _scan(p):
         need(not SECRET.search(p.read_text(encoding='utf-8', errors='ignore')), f'{p.name} 疑似包含密钥，已阻止公开')
 
 
+def online(s):
+    """Channels that are public now. While a revision is being made this is still the earlier version."""
+    plan = s.get('publish') or next((r['publish'] for r in reversed(s.get('revisions') or []) if r.get('publish')), None) or {}
+    return {ch: c for ch, c in plan.get('channels', {}).items() if c['state'] in ('SCHEDULED', 'SUBMITTED', 'ONLINE')}
+
+
+def site_path(prefix, dest):
+    """publish/site/zh/… is the Chinese page and goes to zh/<prefix>, like every other page of the site."""
+    return 'zh/' + prefix + dest[3:] if dest.startswith('zh/') else prefix + dest
+
+
+def _links(prefix, pairs, base):
+    """Relative links into the new folders must point to a file that is uploaded with the page."""
+    have = {site_path(prefix, d) for _, d in pairs}
+    for rel, dest in pairs:
+        if not dest.endswith('.html'):
+            continue
+        here = posixpath.dirname(site_path(prefix, dest))
+        for ref in re.findall(r'(?:src|href)\s*=\s*["\']([^"\']+)', (base / rel).read_text(encoding='utf-8', errors='ignore')):
+            if re.match(r'[a-z][a-z0-9+.-]*:|//|#|\{\{', ref, re.I):
+                continue
+            ref = ref.split('#')[0].split('?')[0]
+            full = posixpath.normpath(ref.lstrip('/') if ref.startswith('/') else posixpath.join(here, ref))
+            need(not full.startswith('..'), f'{dest} 的链接超出网站范围：{ref}')
+            if (full + '/').startswith((prefix, 'zh/' + prefix)):
+                need(full in have or full + '/index.html' in have, f'{dest} 链接的文件不存在：{ref}')
+
+
+def _card(man, line):
+    """Title and summary in both languages for the lists on the website."""
+    card = {}
+    for k, size in (('title_en', 120), ('title_zh', 60), ('summary_en', 300), ('summary_zh', 150)):
+        v = card[k] = re.sub(r'\s+', ' ', str(man.get(k) or '')).strip()
+        need(1 <= len(v) <= size, f'manifest.json 的 {k} 需为 1–{size} 字符')
+        need(not k.endswith('_en') or not re.search(r'[\u4e00-\u9fff]', v), f'manifest.json 的 {k} 必须是英文')
+    need(not SECRET.search(' '.join(card.values())), 'manifest.json 疑似包含密钥')
+    if line == 'S':
+        card['version'] = str(man.get('version') or '')
+        need(re.fullmatch(r'\d+(\.\d+){1,3}', card['version']), 'manifest.json 的 version 需为软件版本号，如 1.0.0')
+    return card
+
+
 def preview(s):
     """Exact content per channel, built from posts.json and manifest.json. Problems are reported per channel."""
     reg = registry()
@@ -125,12 +168,14 @@ def preview(s):
     man = read_json(base / 'publish/manifest.json', {}) or {}
     repo = settings().get('research_repo') or pub['research_repo']
     slug = str(man.get('slug', ''))
+    live, version = online(s) if s.get('revisions') else {}, len(s.get('revisions') or []) + 1
     own = [f'{d}/{run}/' for d in PUBLIC_DIRS]
     result = {}
     for ch in pub['channels'][line]:
         item = dict(name=pub['channel_names'][ch], files=[], posts=[], problem=None)
         try:
             if ch in SOCIAL:
+                need(ch not in live, '已经发布过。平台不支持替换视频，需要更正时请在平台上处理')
                 for it in posts.get('items', []):
                     t = it.get(ch) or {}
                     if not t:
@@ -145,6 +190,10 @@ def preview(s):
                 need(item['posts'], f'posts.json 中没有 {item["name"]} 的内容')
             else:
                 need(re.fullmatch(r'[a-z0-9][a-z0-9-]{2,60}', slug), 'manifest.json 的 slug 无效')
+                if ch in live:
+                    old = (live[ch].get('prefix') or '').rstrip('/').split('/')[-1]
+                    need(ch == 'release' or slug == old, f'修订时 manifest.json 的 slug 必须保持 {old}')
+                    item['replaces'] = ch != 'release'
                 if ch == 'github':
                     need(repo, '尚未设置科研代码库（模型与环境 → 发布账号）')
                     rels = _expand(s, man.get('repo_files', []), own)
@@ -154,14 +203,18 @@ def preview(s):
                 elif ch == 'website':
                     folder = f'09_Documents/{run}/publish/site/'
                     rels = _expand(s, [folder], [folder])
-                    need(folder + 'index.html' in rels, '缺少网站页面 index.html')
+                    need(folder + 'index.html' in rels, '缺少网站英文页 index.html')
+                    need(folder + 'zh/index.html' in rels, '缺少网站中文页 zh/index.html')
+                    need(line != 'R' or slug not in {p['id'].split('/')[1].lower().replace('_', '-') for p in projects()['R']},
+                         f'slug「{slug}」与网站的项目进度页重名，请换一个')
                     prefix = pub['site_paths'][line] + slug + '/'
-                    item.update(repo=pub['site_repo'], prefix=prefix, url=pub['site'] + prefix)
+                    item.update(repo=pub['site_repo'], prefix=prefix, url=pub['site'] + prefix, card=_card(man, line))
                     pairs = [(r, r[len(folder):]) for r in rels]
+                    _links(prefix, pairs, ROOT / s['project'])
                 else:
                     rels = [r for r in _expand(s, [f'08_Results/{run}/release/'], own) if r.endswith(('.zip', 'SHA256SUMS.txt'))]
                     need(any(r.endswith('.zip') for r in rels), '缺少软件 zip')
-                    tag = f'{slug}-{run.lower()}'
+                    tag = f'{slug}-{run.lower()}' + (f'-v{version}' if version > 1 else '')
                     item.update(repo=pub['software_release_repo'], tag=tag, title=str(man.get('title') or slug)[:120],
                                 url=f'https://github.com/{pub["software_release_repo"]}/releases/tag/{tag}')
                     pairs = [(r, r.split('/')[-1]) for r in rels]
@@ -180,6 +233,26 @@ def preview(s):
     return result
 
 
+def site_problems(s):
+    """What B06 has to correct itself, before anything reaches Phil."""
+    items = preview(s)
+    mine = [items[c]['problem'] for c in ('website', 'github') if c in items and items[c]['problem']]
+    return [f'发布内容：{p}' for p in dict.fromkeys(mine) if '尚未设置科研代码库' not in p]
+
+
+def carry(s, plan):
+    """After a revision, channels that were not published again keep their earlier public version."""
+    old = next((r['publish'] for r in reversed(s.get('revisions') or []) if r.get('publish')), None)
+    if not old:
+        return plan
+    kept = {ch: c for ch, c in old['channels'].items() if c['state'] not in ('PENDING', 'FAILED')}
+    if not plan:
+        return {k: v for k, v in dict(copy.deepcopy(old), channels=kept).items() if k != 'dispatch'} if kept else None
+    channels = {**copy.deepcopy(kept), **plan['channels']}
+    return dict({k: old[k] for k in ('profile', 'tiktok_privacy', 'accounts') if k in old}, **dict(
+        plan, metrics=copy.deepcopy(old.get('metrics') or []), channels={c: channels[c] for c in ORDER if c in channels}))
+
+
 def selection(s, q):
     """Turn Phil's H2 choices into a frozen publishing plan, or raise with the first problem."""
     pub = registry()['publishing']
@@ -194,8 +267,8 @@ def selection(s, q):
         for ch in set(chosen) - set(SOCIAL):
             keys.secret(github_key(items[ch]['repo']))
     if 'website' in chosen:
-        page = next(f for f in items['website']['files'] if f['dest'] == 'index.html')
-        if '{{DOWNLOAD_URL}}' in (ROOT / s['project'] / page['path']).read_text(encoding='utf-8', errors='ignore'):
+        pages = [ROOT / s['project'] / f['path'] for f in items['website']['files'] if f['dest'].endswith('.html')]
+        if any('{{DOWNLOAD_URL}}' in p.read_text(encoding='utf-8', errors='ignore') for p in pages):
             need('release' in chosen, '网站页面含下载按钮，需要同时勾选 GitHub Release 下载包')
     plan = dict(approved=now(), by='Phil', channels={}, checkpoints={}, metrics=[])
     social = [c for c in chosen if c in SOCIAL]
@@ -225,7 +298,7 @@ def selection(s, q):
 
 def frozen(s, f):
     """Read an approved file from the archive and prove it is the approved version."""
-    data = safe(ROOT / s['project'] / '11_Products' / s['id'] / f['path' if 'path' in f else 'file']).read_bytes()
+    data = safe(product_dir(s) / f['path' if 'path' in f else 'file']).read_bytes()
     need(hashlib.sha256(data).hexdigest() == f['sha256'], f'{f.get("path") or f.get("file")} 与批准版本不一致')
     return data
 
@@ -245,7 +318,7 @@ def send_social(s, ch, c, save):
     for p in c['posts']:
         if p.get('post'):
             continue
-        idem = f'{s["id"]}.{ch}.{re.sub("[^A-Za-z0-9_-]", "-", p["key"])}'
+        idem = f'{s["id"]}.{ch}.{re.sub("[^A-Za-z0-9_-]", "-", p["key"])}' + (f'.v{len(s["revisions"]) + 1}' if s.get('revisions') else '')
         body = dict(platforms=[PLATFORM[ch]], caption=p['text'], profileId=plan['profile'], scheduledAt=p['when'])
         if ch == 'youtube':
             body['title'] = p['title']
@@ -273,53 +346,70 @@ def gh(path, host='api'):
     return f'https://{host}.github.com/repos/{path}'
 
 
+def blob_sha(data):
+    return hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest()
+
+
+def author(repo):
+    """Commits never carry Phil's real address."""
+    owner = (settings().get('research_repo') or repo).split('/')[0]
+    return dict(name='AI Workflow', email=f'{owner}@users.noreply.github.com')
+
+
 def commit_files(*args):
     with file_lock(GIT_LOCK, timeout=600):
         return _commit_files(*args)
 
 
-def _commit_files(repo, branch, prefix, files, message, marker):
-    """One atomic commit that only adds a new folder. Re-running after success is a no-op."""
+def _commit_files(repo, branch, folders, files, message, marker):
+    """One atomic commit. files = {path: data}, all inside folders. A new product only adds paths. A later version of the same
+    run replaces exactly the files of its earlier version, and only while they are unchanged on GitHub. Repeating is a no-op."""
     info = call('github', 'GET', gh(repo))
     need((info.get('permissions') or {}).get('push'), f'令牌没有写入 {repo} 的权限')
     branch = branch or info['default_branch']
-    mark = call('github', 'GET', gh(f'{repo}/contents/{quote(prefix)}aiwf.json?ref={quote(branch)}'), missing_ok=True)
-    if mark:
-        old = json.loads(base64.b64decode(mark['content']))
-        need(old.get('digest') == marker['digest'], f'{repo} 中已存在 {prefix}，不会覆盖')
-        return dict(commit=None, already=True)
-    need(call('github', 'GET', gh(f'{repo}/contents/{quote(prefix.rstrip("/"))}?ref={quote(branch)}'), missing_ok=True) is None,
-         f'{repo} 中已存在 {prefix}，不会覆盖')
     head = call('github', 'GET', gh(f'{repo}/git/ref/heads/{quote(branch)}'), missing_ok=True)
     need(head, f'{repo} 还没有首个提交，请先在 GitHub 初始化仓库')
     parent = head['object']['sha']
-    tree_sha = call('github', 'GET', gh(f'{repo}/git/commits/{parent}'))['tree']['sha']
-    tree = []
-    for dest, data in files + [('aiwf.json', json.dumps(marker, ensure_ascii=False, indent=2).encode())]:
+    base = call('github', 'GET', gh(f'{repo}/git/commits/{parent}'))['tree']['sha']
+    listing = call('github', 'GET', gh(f'{repo}/git/trees/{base}?recursive=1'))
+    need(not listing.get('truncated'), f'{repo} 文件太多，无法核对')
+    there = {x['path']: x['sha'] for x in listing['tree'] if x['type'] == 'blob' and x['path'].startswith(tuple(folders))}
+    mark = folders[0] + 'aiwf.json'
+    marker = dict(marker, files={p: blob_sha(d) for p, d in files.items()})
+    old = {}
+    if there:
+        found = json.loads(base64.b64decode(call('github', 'GET', gh(f'{repo}/git/blobs/{there[mark]}'))['content'])) if mark in there else {}
+        need(found.get('run') == marker['run'] and found.get('version', 1) <= marker['version'], f'{repo} 中已存在 {folders[0]}，不会覆盖')
+        old = found.get('files') or {}
+        if old == marker['files'] and found.get('version') == marker['version']:
+            return dict(commit=None, already=True)
+        need(found.get('version', 1) < marker['version'], f'{repo} 中已存在 {folders[0]}，不会覆盖')
+        touched = [p for p in {*there, *old} - {mark} if there.get(p) != old.get(p)]
+        need(not touched, f'{sorted(touched)[0] if touched else ""} 已在 GitHub 上改动，未覆盖')
+    tree = [dict(path=p, mode='100644', type='blob', sha=None) for p in old if p not in files]
+    for path, data in [*files.items(), (mark, json.dumps(marker, ensure_ascii=False, indent=2).encode())]:
         blob = call('github', 'POST', gh(f'{repo}/git/blobs'), dict(content=base64.b64encode(data).decode(), encoding='base64'))
-        tree.append(dict(path=prefix + dest, mode='100644', type='blob', sha=blob['sha']))
-    new_tree = call('github', 'POST', gh(f'{repo}/git/trees'), dict(base_tree=tree_sha, tree=tree))['sha']
-    commit = call('github', 'POST', gh(f'{repo}/git/commits'), dict(message=message, tree=new_tree, parents=[parent]))['sha']
+        tree.append(dict(path=path, mode='100644', type='blob', sha=blob['sha']))
+    new_tree = call('github', 'POST', gh(f'{repo}/git/trees'), dict(base_tree=base, tree=tree))['sha']
+    who = author(repo)
+    commit = call('github', 'POST', gh(f'{repo}/git/commits'), dict(message=message, tree=new_tree, parents=[parent], author=who, committer=who))['sha']
     call('github', 'PATCH', gh(f'{repo}/git/refs/heads/{quote(branch)}'), dict(sha=commit, force=False))
     return dict(commit=commit)
 
 
-def digest(c):
-    return hashlib.sha256(json.dumps([[f['dest'], f['sha256']] for f in c['files']]).encode()).hexdigest()
-
-
 def send_files(s, ch, c, save):
-    files = []
+    files, site = {}, ch == 'website'
     for f in c['files']:
         data = frozen(s, f)
-        if ch == 'website' and f['dest'].endswith('.html') and b'{{DOWNLOAD_URL}}' in data:
+        if site and f['dest'].endswith('.html') and b'{{DOWNLOAD_URL}}' in data:
             rel = s['publish']['channels'].get('release', {})
             need(rel.get('download'), '下载包尚未发布成功，网站页面稍后再发')
             data = data.replace(b'{{DOWNLOAD_URL}}', rel['download'].encode())
-        files.append((f['dest'], data))
-    branch = registry()['publishing']['site_branch'] if ch == 'website' else None
-    r = commit_files(c['repo'], branch, c['prefix'], files, f'Publish {c["prefix"].rstrip("/")} ({s["id"]})', dict(run=s['id'], digest=digest(c)))
-    c.update(commit=r['commit'] or c.get('commit'), state='SUBMITTED' if ch == 'website' else 'ONLINE')
+        files[site_path(c['prefix'], f['dest']) if site else c['prefix'] + f['dest']] = data
+    version = len(s.get('revisions') or []) + 1
+    r = commit_files(c['repo'], registry()['publishing']['site_branch'] if site else None, [c['prefix']] + (['zh/' + c['prefix']] if site else []), files,
+                     f'{"Publish" if version == 1 else "Revise"} {c["prefix"].rstrip("/")} ({s["id"]}{f" v{version}" if version > 1 else ""})', dict(run=s['id'], version=version))
+    c.update(commit=r['commit'] or c.get('commit'), state='SUBMITTED' if site else 'ONLINE')
 
 
 def send_release(s, ch, c, save):

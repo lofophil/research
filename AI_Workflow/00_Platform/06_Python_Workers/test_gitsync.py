@@ -177,17 +177,55 @@ class GitSyncTest(unittest.TestCase):
         path = ('' if lang == 'en' else 'zh/') + 'research/' + self.p.split('/')[1].lower().replace('_', '-') + '/index.html'
         return self.git.file(SITE, path).decode() if path in self.git.tree(SITE) else None
 
-    def test_chinese_first_then_english_without_help(self):
-        seen = []
-        self.reply = lambda p: (seen.append((self.page('zh') is not None, self.page('en'))), self.good(p))[1]
+    def test_both_languages_in_one_commit_without_help(self):
         out = gitsync.sync()
-        self.assertEqual((seen, out['error'], out['notes']), ([(True, None)], None, []))
+        self.assertEqual((out['error'], out['notes']), (None, []))
+        self.assertEqual([len(self.git.repos[r]['authors']) for r in (REPO, SITE)], [1, 1])
+        self.assertIsNotNone(self.page('zh'))
         self.assertIn('lang="en-AU"', self.page())
         self.assertNotRegex(re.sub(r'>中文<', '', self.page()), r'[\u4e00-\u9fff]')
         self.assertNotIn('<script>alert', self.page())
         gitsync.sync()
         self.assertEqual(len(self.calls), 1)  # nothing changed, no new call
         self.assertEqual(self.calls[0][1]['read'], gitsync.EN)  # read-only
+
+    def published(self, line, **more):
+        """An accepted run whose website page is online."""
+        s = pipeline.new_run(line, '一个已经发布的成品')
+        slug = 'item-' + line.lower()
+        card = dict(title_en='Good <b>item</b>', title_zh='好成品', summary_en='It helps.', summary_zh='有用。', version='1.2.0')
+        prefix = common.registry()['publishing']['site_paths'][line] + slug + '/'
+        with common.edit_run(s['id']) as r:
+            r.update(status='ACCEPTED', publish=dict(channels=dict(website=dict(state='SUBMITTED', prefix=prefix, card=card, files=[], finished=common.now()), **more)))
+        return s['id']
+
+    def test_published_products_join_the_lists(self):
+        script = common.registry()['publishing']['sync']['list_script']
+        gitsync.sync()
+        self.assertIn('var tools = []', self.git.file(SITE, script).decode())
+        self.assertNotIn('courses/index.html', self.git.tree(SITE))
+        rid = self.published('R')
+        self.published('S', release=dict(state='ONLINE', download='https://github.com/x/y.zip'))
+        self.published('E')
+        hidden = pipeline.new_run('S', '没有发布的软件')
+        with common.edit_run(hidden['id']) as r:
+            r['status'] = 'ACCEPTED'
+        out = gitsync.sync()
+        self.assertIsNone(out['error'])
+        read = lambda path: self.git.file(SITE, path).decode()
+        for path, title in (('research/index.html', 'Good &lt;b&gt;item'), ('zh/research/index.html', '好成品')):
+            self.assertIn('href="item-r/index.html"', read(path))
+            self.assertIn(title, read(path))
+        for path, title in (('courses/index.html', 'Good &lt;b&gt;item'), ('zh/courses/index.html', '好成品')):
+            self.assertIn(title, read(path))
+        js = read(script)
+        self.assertEqual(js.count('"id":'), 1)
+        self.assertIn('https://github.com/x/y.zip', js)
+        self.assertNotIn('<b>item', js.split('var courses')[1])
+        with common.edit_run(rid) as r:  # while it is being corrected the public version stays listed
+            r.update(status='RUNNING', revisions=[dict(publish=r.pop('publish'), before={})])
+        gitsync.sync()
+        self.assertIn('好成品', read('zh/research/index.html'))
 
     def test_without_quota_the_old_english_page_stays_and_catches_up(self):
         import agent_cli
@@ -259,7 +297,7 @@ class GitSyncTest(unittest.TestCase):
         gitsync.sync()
         files = self.git.tree(SITE)
         self.assertEqual(self.git.file(SITE, 'index.html'), b'home')
-        self.assertTrue(all(k == 'index.html' or k.startswith(('zh/research/', 'research/')) for k in files))
+        self.assertTrue(all(k in ('index.html', 'assets/js/aiwf.js') or k.startswith(('zh/research/', 'research/')) for k in files))
         page = next(self.git.file(SITE, k).decode() for k in files if re.search(r'zh/research/.+/index.html', k))
         self.assertNotIn('<script>alert', page)
         self.assertNotIn('href="javascript:', page)
@@ -309,29 +347,22 @@ class GitSyncTest(unittest.TestCase):
         self.git.fail = None
         self.assertIsNone(gitsync.sync()['error'])
 
-    def test_follow_ends_with_the_run(self):
-        with common.edit_run(self.run_['id']) as r:
-            r.update(status='RUNNING', runner=dict(pid=1, heartbeat=common.now()))
-
-        def stop(_):
-            with common.edit_run(self.run_['id']) as r:
-                r['status'] = 'PAUSED'
-        gitsync.time.sleep = stop
-        gitsync.follow(self.run_['id'])
-        self.assertIn('已暂停', self.page('zh'))
-
-    def test_when_it_is_due(self):
+    def test_once_a_day(self):
         self.assertTrue(gitsync.due())
         gitsync.sync()
         self.assertFalse(gitsync.due())
-        st = common.read_json(gitsync.STATUS)
-        st['started'] = '2026-01-01T00:00:00+11:00'
-        common.write_json(gitsync.STATUS, st)
-        self.assertFalse(gitsync.due())
-        pipeline.approve(self.run_['id'], 'H1')
         with common.edit_run(self.run_['id']) as r:
-            r['status'] = 'PAUSED'
-        self.assertTrue(gitsync.due())
+            r['decisions'].append(dict(gate='H1', action='approve', note='同意', time=common.now()))
+        self.assertFalse(gitsync.due())  # changes wait for the next daily update
+        slot = gitsync.slot()
+        self.assertEqual((slot.hour, slot.minute), (common.registry()['publishing']['sync']['hour'], 0))
+        self.assertTrue(timedelta(0) <= datetime.now().astimezone() - slot < timedelta(days=1))
+        st = common.read_json(gitsync.STATUS)
+        for start, more, due in ((slot - timedelta(minutes=1), {}, True), (slot, {}, False), (datetime.now().astimezone(), dict(error='x'), False),
+                                 (datetime.now().astimezone() - timedelta(minutes=31), dict(error='x'), True), (datetime.now().astimezone() - timedelta(minutes=31), dict(finished=None), True)):
+            common.write_json(gitsync.STATUS, dict(st, started=start.isoformat(), **more))
+            self.assertEqual(gitsync.due(), due, (start, more))
+
         common.save_settings(dict(github_sync=False))
         self.assertFalse(gitsync.ready())
 
@@ -349,6 +380,11 @@ class GitSyncTest(unittest.TestCase):
             r['decisions'] = [dict(gate='H1', action='reject', note='PRIVATE', time=common.now())]
         pipeline.cancel(self.run_['id'])
         self.assertFalse(any(k.startswith('projects/') for k in gitsync.build_repo()))
+
+    def test_a_second_sync_does_not_run_beside_the_first(self):
+        with common.file_lock(gitsync.EN / 'sync.lock'):
+            gitsync.sync()
+        self.assertEqual(self.git.log, [])
 
 
 if __name__ == '__main__':

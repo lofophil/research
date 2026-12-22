@@ -95,10 +95,11 @@ def detail(run_id):
         except ValueError:
             pass
     choices = {g: pipeline.gate_choices(s, g) for g in ('H1', 'H2')}
+    choices['revise'] = pipeline.revise_choices(s) if s['status'] == 'ACCEPTED' else []
     sync = read_json(REGISTRY / 'sync' / f'{run_id}.status.json', {}) or {}
     preview = publisher.preview(s) if s['status'] == 'WAITING_H2' else None
     s = {k: v for k, v in s.items() if k != 'usage_log'}
-    return dict(sync=sync, board=integrations.link(run_id), preview=preview, run=dict(s, alive=pipeline.alive(s), talking=pipeline.talking(s)), steps=view, docs=gate_docs(s, steps), product=product,
+    return dict(sync=sync, board=integrations.link(run_id), preview=preview, run=dict(s, alive=pipeline.alive(s), revising=pipeline.revising(s), online=list(publisher.online(s)), talking=pipeline.talking(s)), steps=view, docs=gate_docs(s, steps), product=product,
                 choices=choices)
 
 
@@ -118,7 +119,7 @@ def handle(q):
                 pass
         runs = list_runs()
         try:
-            if gitsync.ready() and gitsync.due(runs):
+            if gitsync.ready() and gitsync.due():
                 gitsync.trigger()
         except Exception:
             pass
@@ -157,16 +158,19 @@ def handle(q):
         return dict(ok=True, message=f'已添加 {n} 份参考资料，后面的步骤都会读取' if n else '这些资料已经添加过')
     if cmd == 'approve':
         s = pipeline.approve(q['id'], q['gate'], q.get('note', ''), q.get('publish'))
-        return dict(ok=True, message='已批准，AI 继续制作' if q['gate'] == 'H1' else '已归档，' + s['publish']['dispatch']['note'] if s.get('publish') else '已验收归档到 11_Products', status=s['status'])
+        return dict(ok=True, message='已批准，AI 继续制作' if q['gate'] == 'H1' else '已归档，' + s['publish']['dispatch']['note'] if (s.get('publish') or {}).get('dispatch') else '已验收归档到 11_Products', status=s['status'])
     if cmd == 'reject':
         s = pipeline.reject(q['id'], q['gate'], q.get('note', ''), q.get('restart'))
         return dict(ok=True, message='已退回，AI 将按意见返工', status=s['status'])
+    if cmd == 'revise':
+        s = pipeline.revise(q['id'], q.get('note', ''), q.get('restart'))
+        return dict(ok=True, message='已开始修订，完成后会再请你验收', status=s['status'])
     if cmd == 'ask':
         pipeline.ask(q['id'], q.get('text', ''), q.get('to') or None)
         return dict(ok=True, message='已发送，AI 正在阅读方案并回答')
     if cmd in ('pause', 'resume', 'cancel'):
         s = getattr(pipeline, cmd)(q['id'])
-        return dict(ok=True, status=s['status'], message={'pause': '已取消自动继续' if s['status'] == 'PAUSED' else '已请求暂停', 'resume': '已继续', 'cancel': '已终止'}[cmd])
+        return dict(ok=True, status=s['status'], message={'pause': '已取消自动继续' if s['status'] == 'PAUSED' else '已请求暂停', 'resume': '已继续', 'cancel': '已放弃修订，恢复为已验收的版本' if s['status'] == 'ACCEPTED' else '已终止'}[cmd])
     if cmd == 'continueIssues':
         s = pipeline.accept_issues(q['id'])
         return dict(ok=True, status=s['status'], message='已带遗留问题继续')

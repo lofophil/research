@@ -104,7 +104,8 @@ class FakeAgent:
                     z.writestr('a.txt', 'x')
             elif rel.endswith('publish/manifest.json'):
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(json.dumps(dict(slug='ndvi-study', title='NDVI study', site_files=['index.html'],
+                target.write_text(json.dumps(dict(slug='ndvi-study', title='NDVI study', title_en='NDVI study', title_zh='植被研究', summary_en='What we found.', summary_zh='主要发现。',
+                                                  version='1.0.0', site_files=['index.html'],
                                                   repo_files=[f'04_Code/{run}', f'05_Images/{run}'])), encoding='utf-8')
             elif rel.endswith('data/downloads.json'):
                 target.parent.mkdir(parents=True, exist_ok=True)

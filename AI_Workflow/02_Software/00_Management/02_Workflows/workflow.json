@@ -357,6 +357,7 @@
       ],
       "outputs": [
         "09_Documents/{run}/publish/site/index.html",
+        "09_Documents/{run}/publish/site/zh/index.html",
         "09_Documents/{run}/publish/repo/README.md",
         "09_Documents/{run}/publish/manifest.json"
       ],

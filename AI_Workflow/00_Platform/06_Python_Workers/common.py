@@ -209,6 +209,12 @@ def path_of(template, run):
 
 # ---------------------------------------------------------------- projects and settings
 
+def product_dir(s):
+    """Archive of the version being made: 11_Products/<run>, later versions <run>_v2, _v3 …"""
+    n = len(s.get('revisions') or []) + 1
+    return safe(ROOT / s['project'] / '11_Products' / (s['id'] + (f'_v{n}' if n > 1 else '')))
+
+
 def projects():
     data = read_json(PROJECTS)
     if data is None:

@@ -31,7 +31,8 @@ def act(path, body):
         return dict(run=run, channels=result)
     if path == '/metrics':
         import publisher, gitsync
-        gitsync.trigger()  # daily, also when no run changed
+        if gitsync.due():  # n8n calls this every day at 09:00, also when the workbench is closed
+            gitsync.trigger()
         return dict(runs=publisher.sync_metrics())
     if path == '/weekly':
         sys.path.insert(0, str(ROOT / '00_Platform/07_System_Configuration'))

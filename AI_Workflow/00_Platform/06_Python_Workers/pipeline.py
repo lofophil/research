@@ -19,7 +19,7 @@ import sys, os, re, json, time, shutil, threading, subprocess, argparse, msvcrt,
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I does not add the script folder
 from datetime import datetime, timedelta
-from common import (ROOT, RUNS, LOGS, LINES, PROJECT_DIRS, now, sha, safe, write_json, read_json, file_lock,
+from common import (product_dir, ROOT, RUNS, LOGS, LINES, PROJECT_DIRS, now, sha, safe, write_json, read_json, file_lock,
                     registry, roles, expand, validate_registry, path_of, projects, settings, run_path,
                     load_run, edit_run, list_runs, append_usage, usage_entries, usage_summary,
                     role_choice, cross_policy)
@@ -73,12 +73,12 @@ def notify(run_id, kind='update'):
         integrations.notify(run_id, kind)
     except Exception:
         pass
-    if run_id.startswith('R-') and kind not in ('diagnosis', 'created'):  # a step, a decision, a gate, a pause or the end
-        try:
-            import gitsync
+    try:  # the daily update of repository and website, in case neither n8n nor the workbench has started it yet
+        import gitsync
+        if gitsync.ready() and gitsync.due():
             gitsync.trigger()
-        except Exception:
-            pass
+    except Exception:
+        pass
 
 
 def reset_from(s, steps, start, end=None):
@@ -367,7 +367,7 @@ def budget_gate(s, provider, reg):
             return datetime.fromisoformat(old[-cap]) + timedelta(hours=hours) if 0 < cap <= len(old) else None
         times = [t for t in (free(b['window_hours'], caps['calls_per_window']), free(24, caps['calls_per_day'])) if t]
         raise cli.Limit(f'{label(provider)} 已达到额度规划上限（{b["window_hours"]} 小时 {win}/{caps["calls_per_window"]} 次，24 小时 {day}/{caps["calls_per_day"]} 次）', max(times) if times else None)
-    cap = b['per_run_calls'][s['line']]
+    cap = b['per_run_calls'][s['line']] * (1 + len(s.get('revisions') or []))
     if s.get('usage', {}).get('calls', 0) >= cap:
         raise cli.Paused(f'本次运行已用 {cap} 次调用，达到预算上限。可在 agents.json → budget.per_run_calls 提高后继续')
 
@@ -436,7 +436,7 @@ def decisions_text(s):
     if not said:
         return []
     return ['# Phil 在人工关卡写下的要求（一直有效；与立项书或方向方案冲突时以此为准，彼此冲突时以较晚的为准；与本步无关的可忽略）\n'
-            + '\n'.join(f'- [{d["gate"]} {"批准" if d["action"] == "approve" else "退回"} {d["time"][:16]}] {d["note"]}' for d in said)]
+            + '\n'.join(f'- [{d["gate"]} {dict(approve="批准", revise="修订").get(d["action"], "退回")} {d["time"][:16]}] {d["note"]}' for d in said)]
 
 
 def references_text(s):
@@ -691,6 +691,9 @@ def do_agent(s, step, reg, st, invoke):
         files += found
         if o.get('check') == 'downloads' and not prob:
             problems += downloader.validate(cwd, path_of(o['path'], s['id']))
+    if step['id'] == 'site' and not problems:
+        import publisher
+        problems += publisher.site_problems(s)
     if report and not review and report['status'] == 'blocked':
         problems.insert(0, '智能体报告无法完成：' + str(report.get('summary', ''))[:400])
     before = {o['path']: o['sha256'] for o in (rec.get('previous') or {}).get('outputs') or []}
@@ -1030,9 +1033,7 @@ def run(run_id, invoke=None):
             steps = expand(s['line'], reg)  # Phil may have changed a role's model or cross-validation meanwhile
             with edit_run(run_id) as s:
                 if s.get('cancel'):
-                    s['status'] = 'CANCELLED'
-                    event(s, '已终止')
-                    return 'CANCELLED'
+                    return end(s)
                 if s.get('pause'):
                     s.update(status='PAUSED', pause=False)
                     event(s, '已按要求在步骤之间暂停')
@@ -1132,7 +1133,7 @@ def gate_choices(s, gate):
 
 def approve(run_id, gate, note='', publish=None):
     note = decision_note(note)
-    plan = None
+    plan = carried = None
     if gate == 'H2' and publish and publish.get('channels'):
         import publisher
         plan = publisher.selection(load_run(run_id), publish)
@@ -1143,15 +1144,20 @@ def approve(run_id, gate, note='', publish=None):
         g = next(x for x in steps if x.get('gate') == gate)
         if gate == 'H2':
             archive(s, steps)
+            if revising(s):
+                s['revisions'][-1].pop('before')
+                import publisher
+                carried = publisher.carry(s, plan)
         s['gates'][gate] = dict(state='approved', time=now(), note=note, by='Phil')
         record_decision(s, gate, 'approve', note)
         s['steps'][g['id']]['status'] = 'done'
         s['cursor'] = g['index'] + 1
         if gate == 'H2':
             s['status'] = 'ACCEPTED'
-            event(s, 'Phil 验收通过，成品已归档到 11_Products/' + s['id'], g['id'])
+            event(s, 'Phil 验收通过，成品已归档到 11_Products/' + product_dir(s).name, g['id'])
+            if carried or plan:
+                s['publish'] = carried or plan
             if plan:
-                s['publish'] = plan
                 event(s, 'Phil 批准发布到：' + '、'.join(plan['channels']), g['id'])
         else:
             s['status'] = 'QUEUED'
@@ -1170,7 +1176,7 @@ def archive(s, steps):
     manifest = read_json(safe(ROOT / s['project'] / path_of(pkg['outputs'][0]['path'], s['id'])))
     if not manifest:
         raise ValueError('缺少候选清单，无法归档')
-    dest = safe(ROOT / s['project'] / '11_Products' / s['id'])
+    dest = product_dir(s)
     changed = [f['path'] for f in manifest['files'] if not (ROOT / f['path']).is_file() or sha(ROOT / f['path']) != f['sha256']]
     if changed:
         raise ValueError('以下文件在验收期间被修改，请退回到打包步骤重新生成：' + '、'.join(changed[:5]))
@@ -1182,6 +1188,40 @@ def archive(s, steps):
         shutil.copy2(src, target)
     write_json(dest / 'ACCEPTED.json', dict(run=s['id'], accepted=now(), by='Phil', files=len(manifest['files']),
                                             manifest=manifest))
+
+
+def revise_choices(s):
+    steps = expand(s['line'])
+    h1 = next(x for x in steps if x.get('gate') == 'H1')['index']
+    return [c for c in gate_choices(s, 'H2') if step_index(steps, c['id']) > h1]
+
+
+def revise(run_id, note, restart):
+    """Correct an accepted product. The public version stays until Phil accepts the new one at H2."""
+    note = decision_note(note)
+    if len(note) < 2:
+        raise ValueError('请写明要更正什么')
+    with edit_run(run_id) as s:
+        if s['status'] != 'ACCEPTED':
+            raise ValueError('只有已验收的成品可以修订')
+        if restart not in [c['id'] for c in revise_choices(s)]:
+            raise ValueError('请选择从哪一步开始修订')
+        for c in (s.get('publish') or {}).get('channels', {}).values():
+            if c['state'] in ('PENDING', 'SENDING', 'UNKNOWN'):
+                raise ValueError(f'{c["name"]} 的发布还没有结果，请先在「发布」卡片处理完再修订')
+        steps = expand(s['line'])
+        before = copy.deepcopy({k: s[k] for k in ('steps', 'cursor', 'gates', 'rounds', 'open_issues', 'feedback', 'diagnosed') if k in s})
+        s.setdefault('revisions', []).append(dict(time=now(), note=note, restart=restart, publish=s.pop('publish', None), before=before))
+        s['feedback'].setdefault(restart, []).append({'from': 'Phil（修订）', 'text': note, 'time': now()})
+        record_decision(s, 'H2', 'revise', note)
+        start = step_index(steps, restart)
+        reset_from(s, steps, start)
+        cross_mark(s, restart)
+        s.update(status='QUEUED', error=None)
+        event(s, f'Phil 要求修订成品（第 {len(s["revisions"]) + 1} 版），从「{steps[start]["title"]}」开始：{note[:200]}', restart)
+    notify(run_id, 'gate')
+    kick()
+    return load_run(run_id)
 
 
 def reject(run_id, gate, note, restart=None):
@@ -1384,14 +1424,39 @@ def accept_issues(run_id):
     return load_run(run_id)
 
 
+def revising(s):
+    return bool(s.get('revisions')) and 'before' in s['revisions'][-1]
+
+
+def end(s):
+    """Stop a run for good. Giving up a revision brings back the accepted version, which stayed online all the time."""
+    for k in ('cancel', 'pause', 'resume_at', 'need'):
+        s.pop(k, None)
+    if revising(s):
+        last = s['revisions'].pop()
+        base, kept = ROOT / s['project'], product_dir(s)
+        for f in sorted(kept.rglob('*')):
+            target = safe(base / f.relative_to(kept))
+            if f.is_file() and f.name != 'ACCEPTED.json' and not (target.is_file() and sha(target) == sha(f)):
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(f, target)
+        s.update(last['before'], status='ACCEPTED', error=None)
+        if last.get('publish'):
+            s['publish'] = last['publish']
+        event(s, '已放弃本次修订，恢复为已验收的版本')
+    else:
+        s['status'] = 'CANCELLED'
+        event(s, '已终止')
+    return s['status']
+
+
 def cancel(run_id):
     with edit_run(run_id) as s:
         if alive(s):
             s['cancel'] = True
             event(s, '已请求终止，将在当前步骤结束后生效')
         else:
-            s['status'] = 'CANCELLED'
-            event(s, '已终止')
+            end(s)
     notify(run_id)
     return load_run(run_id)
 

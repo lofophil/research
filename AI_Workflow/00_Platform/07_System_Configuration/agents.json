@@ -1,6 +1,6 @@
 {
   "schema": "ai-workflow-agents/4",
-  "version": "4.7.0",
+  "version": "4.8.0",
   "date": "2026-12-22",
   "owner": "Phil",
   "principle": "Phil 只提出问题与产品目标（H1 方向确认）并验收最终成品、选择发布渠道（H2）。其余步骤由 AI 角色按流水线自主完成；每个角色的模型和交叉验证方式由 Phil 在工作台「角色团队」选择；未改动时使用默认分工，其中 Codex 完成的产物都由 Claude Code 复核。",
@@ -412,16 +412,16 @@
         "msitarzewski/agency-agents",
         "googleapis/release-please"
       ],
-      "mission": "为成品准备 OzAtlas 网站页面和 GitHub 发布内容：页面 HTML、README、要公开的文件清单，与现有网站风格一致，只新增不覆盖。",
+      "mission": "为成品准备 OzAtlas 网站的中英文页面和 GitHub 发布内容：页面 HTML、README、要公开的文件清单，与现有网站风格一致；不改其他页面。",
       "duties": [
-        "参照 https://ozatlas.github.io/ 现有风格写独立页面（index.html，自包含 CSS，引用相对路径素材）",
+        "参照 https://ozatlas.github.io/ 现有风格写英文页和中文页（自包含 CSS，引用相对路径素材）",
         "科研：论文摘要、图表、代码库链接；软件：功能、截图、下载按钮（用 {{DOWNLOAD_URL}} 占位）；课程：大纲、分集、练习与资料",
         "写 GitHub 代码库 README 与 manifest.json 中的公开文件清单（不含原始大数据与任何凭证）",
         "检查链接、单位、版权与 AI 披露",
         "把科研项目说明译成英文，供网站英文页自动更新"
       ],
       "forbidden": [
-        "修改或覆盖网站已有页面",
+        "修改或覆盖网站上其他页面",
         "公开未经许可的数据或第三方素材"
       ]
     },
@@ -1248,12 +1248,17 @@
         "copy",
         "@product"
       ],
-      "task": "准备 OzAtlas 网站新页面与 GitHub 发布内容。manifest.json 字段：slug（小写英文与连字符）、title、site_files（publish/site 下要上传的文件）、repo_files（要公开到代码库的项目内相对路径，仅限代码、论文、图表、小型结果文件）、release_files（软件 zip）。",
+      "task": "准备 OzAtlas 网站新页面与 GitHub 发布内容。\n网页分两份，内容一致：publish/site/index.html 为英文页，publish/site/zh/index.html 为中文页，右上角互相链接。上线位置由程序决定：英文页在「新页面路径前缀 + slug/」，中文页在「zh/ + 前缀 + slug/」。图片等素材放在 publish/site/ 下，英文页用相对路径引用，中文页用 ../../../<前缀><slug>/文件名 引用。软件另放一张 publish/site/icon.png（方形图标）。\nmanifest.json 字段：slug（小写英文与连字符，不与已有页面重名）、title、title_en、title_zh、summary_en、summary_zh（列表用的标题和一两句简介；英文标题 ≤120 字符、简介 ≤300 字符，中文标题 ≤60 字、简介 ≤150 字）、version（仅软件，如 1.0.0）、site_files（publish/site 下要上传的文件）、repo_files（要公开到代码库的项目内相对路径，仅限代码、论文、图表、小型结果文件）、release_files（软件 zip）。网站的研究、工具和课程列表由程序按这些字段自动更新，不要自己改列表页。\n修订已发布的成品时，slug 保持不变，只改需要更正的内容。",
       "outputs": [
         {
           "path": "09_Documents/{run}/publish/site/index.html",
           "kind": "text",
           "min": 1500
+        },
+        {
+          "path": "09_Documents/{run}/publish/site/zh/index.html",
+          "kind": "text",
+          "min": 800
         },
         {
           "path": "09_Documents/{run}/publish/repo/README.md",
@@ -1266,6 +1271,10 @@
           "keys": [
             "slug",
             "title",
+            "title_en",
+            "title_zh",
+            "summary_en",
+            "summary_zh",
             "site_files",
             "repo_files"
           ]
@@ -2334,7 +2343,9 @@
       "site_path": "zh/research/",
       "site_path_en": "research/",
       "figures": 4,
-      "figure_mb": 5
+      "figure_mb": 5,
+      "hour": 9,
+      "list_script": "assets/js/aiwf.js"
     },
     "socialync": "https://mcp.socialync.io/v1",
     "channels": {

@@ -43,11 +43,10 @@ class Remote:
         store = self.files.setdefault(repo, {})
         if rest == '':
             return ok(dict(default_branch='main', permissions=dict(push=True)))
-        if rest.startswith('/contents/'):
-            path = rest[10:].split('?')[0]
-            if path in store:
-                return ok(dict(content=base64.b64encode(store[path]).decode()))
-            return ok([]) if any(k.startswith(path + '/') for k in store) else (404, b'{}')
+        if method == 'GET' and rest.startswith('/git/trees/'):
+            return ok(dict(truncated=False, tree=[dict(path=k, type='blob', sha=publisher.blob_sha(v)) for k, v in store.items()]))
+        if method == 'GET' and rest.startswith('/git/blobs/'):
+            return ok(dict(content=base64.b64encode(next(v for v in store.values() if publisher.blob_sha(v) == rest.split('/')[-1])).decode()))
         if rest.startswith('/git/ref/'):
             return ok(dict(object=dict(sha='c0')))
         if rest.startswith('/git/commits/'):
@@ -60,22 +59,25 @@ class Remote:
             self.trees[repo] = body['tree']
             return ok(dict(sha='t1'))
         if rest == '/git/commits':
+            assert body['author']['email'].endswith('@users.noreply.github.com')
             return ok(dict(sha='c1'))
         if rest.startswith('/git/refs/'):
             assert body['force'] is False
-            store.update({x['path']: self.blobs[x['sha']] for x in self.trees[repo]})
+            for x in self.trees[repo]:
+                store.pop(x['path']) if x['sha'] is None else store.__setitem__(x['path'], self.blobs[x['sha']])
             return ok({})
         if rest.startswith('/releases?'):
             return ok(self.releases)
         if rest == '/releases':
-            self.releases.append(dict(body, id=7, assets=[]))
+            self.releases.append(dict(body, id=7 + len(self.releases), assets=[]))
             return ok(self.releases[-1])
         if '/assets?' in rest:
-            self.releases[0]['assets'].append(dict(name=url.split('name=')[1], size=len(data)))
+            next(r for r in self.releases if f'/{r["id"]}/' in rest)['assets'].append(dict(name=url.split('name=')[1], size=len(data)))
             return ok({})
         if rest.startswith('/releases/'):
-            self.releases[0].update(body or {})
-            return ok(self.releases[0])
+            one = next(r for r in self.releases if rest.endswith(f'/{r["id"]}'))
+            one.update(body or {})
+            return ok(one)
         raise AssertionError(url)
 
 
@@ -133,6 +135,93 @@ class PublisherTest(unittest.TestCase):
         self.approve(rid, channels=['website'])
         self.assertEqual(publisher.publish_run(rid), dict(website='FAILED'))
         self.assertEqual(self.remote.files['ozatlas/ozatlas.github.io']['research/ndvi-study/index.html'], b'mine')
+
+    SITE = 'ozatlas/ozatlas.github.io'
+
+    def revised(self, line, first, change=None, restart='site'):
+        """Publish, then let Phil ask for a correction and run it up to H2 again."""
+        rid, agent = self.h2(line), FakeAgent()
+        self.approve(rid, **first)
+        publisher.publish_run(rid)
+        pipeline.revise(rid, '摘要里的数字写错了', restart)
+        self.assertEqual(pipeline.run(rid, agent), 'WAITING_H2')
+        self.assertTrue(any('摘要里的数字写错了' in p for p in agent.prompts))
+        return rid
+
+    def test_a_revision_replaces_the_page_only_after_h2(self):
+        rid = self.revised('R', dict(channels=['github', 'website']))
+        files = self.remote.files[self.SITE]
+        old = dict(files)
+        self.assertEqual(set(old), {'research/ndvi-study/index.html', 'zh/research/ndvi-study/index.html', 'research/ndvi-study/aiwf.json'})
+        s = common.load_run(rid)
+        self.assertEqual(set(publisher.online(s)), {'github', 'website'})  # still online meanwhile
+        self.assertTrue(publisher.preview(s)['website']['replaces'])
+        first = common.ROOT / s['project'] / '11_Products' / rid
+        kept = {p: p.read_bytes() for p in first.rglob('*') if p.is_file()}
+        self.approve(rid, channels=['website'])
+        self.assertEqual(files, old)
+        self.assertEqual(publisher.publish_run(rid), dict(github='ONLINE', website='SUBMITTED'))
+        self.assertNotEqual(files['research/ndvi-study/index.html'], old['research/ndvi-study/index.html'])
+        self.assertEqual(json.loads(files['research/ndvi-study/aiwf.json'])['version'], 2)
+        self.assertEqual({p: p.read_bytes() for p in kept}, kept)
+        self.assertTrue((first.parent / (rid + '_v2') / 'ACCEPTED.json').is_file())
+        n = len(self.remote.log)
+        publisher.publish_run(rid)
+        self.assertEqual(len(self.remote.log), n)
+
+    def test_a_page_edited_on_github_is_not_replaced(self):
+        rid = self.revised('R', dict(channels=['website']))
+        self.remote.files[self.SITE]['research/ndvi-study/index.html'] = b'edited by Phil'
+        self.approve(rid, channels=['website'])
+        self.assertEqual(publisher.publish_run(rid), dict(website='FAILED'))
+        self.assertIn('已在 GitHub 上改动', common.load_run(rid)['publish']['channels']['website']['error'])
+        self.assertEqual(self.remote.files[self.SITE]['research/ndvi-study/index.html'], b'edited by Phil')
+
+    def test_giving_up_a_revision_restores_the_accepted_version(self):
+        rid = self.revised('R', dict(channels=['website']))
+        s = common.load_run(rid)
+        page = common.ROOT / s['project'] / f'09_Documents/{rid}/publish/site/index.html'
+        accepted = common.ROOT / s['project'] / '11_Products' / rid / f'09_Documents/{rid}/publish/site/index.html'
+        self.assertNotEqual(page.read_bytes(), accepted.read_bytes())
+        s = pipeline.cancel(rid)
+        self.assertEqual((s['status'], s['revisions'], s['steps']['H2']['status'], list(s['publish']['channels'])), ('ACCEPTED', [], 'done', ['website']))
+        self.assertEqual(page.read_bytes(), accepted.read_bytes())
+        self.assertNotIn('cancel', s)
+        pipeline.revise(rid, '再改一次', 'site')  # possible again, also when stopped while queued
+        self.assertEqual(pipeline.cancel(rid)['status'], 'ACCEPTED')
+
+    def test_revision_of_software_and_course(self):
+        rid = self.revised('S', dict(channels=['release', 'website']), restart='release_build')
+        self.approve(rid, channels=['release', 'website'])
+        self.assertEqual(publisher.publish_run(rid), dict(release='ONLINE', website='SUBMITTED'))
+        self.assertEqual(len({r['tag_name'] for r in self.remote.releases}), 2)
+        rid = self.revised('E', self.social(channels=['x']))
+        self.assertIn('不支持替换视频', publisher.preview(common.load_run(rid))['x']['problem'])
+        pipeline.approve(rid, 'H2')  # nothing new to publish: the earlier posts stay known
+        self.assertEqual(common.load_run(rid)['publish']['channels']['x']['state'], 'SCHEDULED')
+
+    def test_revision_needs_an_accepted_product_and_a_later_step(self):
+        rid = self.h2('R')
+        with self.assertRaises(ValueError):
+            pipeline.revise(rid, '改一下', 'site')
+        self.approve(rid, channels=['website'])
+        for note, step in (('改一下', 'brief'), ('改一下', None), ('', 'site'), ('改一下', 'site')):  # the last: not published yet
+            with self.assertRaises(ValueError):
+                pipeline.revise(rid, note, step)
+
+    def test_page_faults_go_back_to_the_ai_not_to_phil(self):
+        rid = self.h2('R')
+        s = common.load_run(rid)
+        base = common.ROOT / s['project'] / f'09_Documents/{rid}/publish'
+        self.assertEqual(publisher.site_problems(s), [])
+        (base / 'site/zh/index.html').write_text('<img src="../../../research/ndvi-study/a.png"><a href="../../index.html">x</a><a href="https://a.org">y</a>', encoding='utf-8')
+        self.assertIn('文件不存在', publisher.site_problems(s)[0])
+        (base / 'site/a.png').write_bytes(b'\x89PNG')
+        self.assertEqual(publisher.site_problems(s), [])
+        man = json.loads((base / 'manifest.json').read_text(encoding='utf-8'))
+        for k, v in (('title_en', '植被'), ('summary_zh', ''), ('slug', s['project'].split('/')[1].lower().replace('_', '-'))):
+            (base / 'manifest.json').write_text(json.dumps(dict(man, **{k: v})), encoding='utf-8')
+            self.assertTrue(publisher.site_problems(s), k)
 
     def test_software_release_and_full_source_archive(self):
         rid = self.h2('S')

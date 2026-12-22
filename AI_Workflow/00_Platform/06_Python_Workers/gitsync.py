@@ -2,13 +2,13 @@
 
 Repository: platform programs, role settings and documents; per research project one merged description, its code, a few
 typical regional figures, and the run records with Phil's review opinions. Website: the project pages in Chinese and,
-translated by the website role (B06), in English. Nothing else.
+translated by the website role (B06), in English; and the lists of products that Phil published at H2 (papers, software,
+courses). Nothing else. Everything is updated once a day (agents.json: publishing.sync.hour) or when Phil asks for it.
 
 Both places are public, so a file that looks like it holds a key stops the whole sync. Every sync is one normal commit
 (history is never rewritten). A file that Phil edited or deleted on GitHub is left alone and reported.
 
     python gitsync.py run               # sync now
-    python gitsync.py follow <run_id>   # keep syncing until this run stops
     python gitsync.py preview <folder>  # write exactly what would be uploaded, send nothing
 """
 import sys, os, re, json, base64, hashlib, html, subprocess, time
@@ -143,7 +143,7 @@ def record(s):
         out += ['还没有审核意见。', '']
     for n, d in enumerate(s.get('decisions', []), 1):
         gate = {'H1': 'H1 方向确认', 'H2': 'H2 成品验收'}.get(d['gate'], d['gate'])
-        out += [f'### {n}. {gate} · {"批准" if d["action"] == "approve" else "退回修改"} · {_when(d["time"])}', '', tidy(d.get('note') or '（无补充意见）'), '']
+        out += [f'### {n}. {gate} · {dict(approve="批准", revise="修订成品").get(d["action"], "退回修改")} · {_when(d["time"])}', '', tidy(d.get('note') or '（无补充意见）'), '']
     out += ['## 步骤', '', '| # | 步骤 | 角色 | 平台与模型 | 状态 | 完成时间 | 用时（分钟） | 结果摘要 |', '|---|---|---|---|---|---|---|---|']
     for st in expand(s['line']):
         r = s['steps'].get(st['id'], {})
@@ -168,10 +168,15 @@ def research():
     return out
 
 
+def redoing(s):
+    """A published product is being corrected; its public version stays online meanwhile."""
+    return s['status'] != 'ACCEPTED' and bool(s.get('revisions'))
+
+
 def progress(s):
     steps = expand(s['line'])
     done = sum(s['steps'].get(x['id'], {}).get('status') == 'done' for x in steps)
-    return f'{STATUS_TEXT.get(s["status"], s["status"])}，已完成 {done}/{len(steps)} 步'
+    return ('修订中 · ' if redoing(s) else '') + f'{STATUS_TEXT.get(s["status"], s["status"])}，已完成 {done}/{len(steps)} 步'
 
 
 NOTICE = '本页由程序自动同步。研究仍在进行，内容可能修改；未经最终验收的结果请勿引用。'
@@ -190,9 +195,9 @@ def build_repo():
         figs, codes = figures(s), [(r, c) for r in runs for c in code_files(r)]
         link = [f'- [运行记录与审核意见 {r["id"]}](records/{r["id"]}.md)' for r in runs]
         link += [f'- [代码 {i}](code/{i}/)' for i in dict.fromkeys(r['id'] for r, _ in codes)]
-        final = ((s.get('publish') or {}).get('channels') or {}).get('github') or {}
-        if final.get('state') == 'ONLINE':
-            link.append(f'- [论文与成品]({final["url"]})')
+        for r in runs:
+            if 'github' in (final := publisher.online(r)):
+                link.append(f'- [论文与成品 {r["id"]}]({final["github"]["url"]})')
         page = [f'# {title}', '', f'**项目**：{name}  ', f'**进度**：{progress(s)}', '', f'> {notice(s)}', '', body, '']
         if figs:
             page += ['## 典型区域图表', ''] + [f'![{p.stem}](figures/{quote(p.name)})\n' for p in figs]
@@ -271,57 +276,53 @@ def translate(invoke=None):
     role = roles(reg)['B06']
     chosen, model = role_choice(st, role)
     provider = chosen or role['executor']
-    try:
-        with file_lock(EN / 'translate.lock', timeout=0.2):
-            for folder, name, runs in research():
-                title, body = merged(runs[0])
-                want, have = source_mark(name, title, body), english(folder)
-                if have.get('source') == want:
-                    continue
-                tried = have.get('tried', {}) if have.get('tried', {}).get('source') == want else dict(source=want, count=0)
-                if tried['count'] >= 3:
-                    notes.append(f'{name}：英文翻译 3 次未通过检查（{tried.get("why", "")}），暂用上一版')
-                    continue
-                if not st[provider]:
-                    notes.append(f'{name}：{cli.LABEL[provider]} 已停用，英文版未更新')
-                    continue
-                used = usage_summary(reg)[provider]
-                if used['window'] >= used['window_cap'] or used['day'] >= used['day_cap']:
-                    notes.append(f'{name}：已达到调用上限，英文版稍后自动更新')
-                    again = later(30)
-                    continue
-                try:
-                    out = invoke(provider, PROMPT.format(name=name, title=title, body=body), EN, network=False, timeout=1200, log=EN / f'{folder}.log', read=EN, **(dict(model=model) if model else {}))
-                except cli.Paused as e:
-                    notes.append(f'{name}：英文版稍后自动更新（{str(e)[:120]}）')
-                    resets = getattr(e, 'resets', None)
-                    again = (resets + timedelta(minutes=2)).isoformat(timespec='seconds') if resets else later(30)
-                    continue
-                u = out.get('usage') or {}
-                append_usage(dict(time=now(), run=runs[0]['id'], line='R', step='english', role='B06', provider=provider, seconds=out.get('seconds', 0),
-                                  **{k: u.get(k, 0) for k in ('input_tokens', 'output_tokens', 'cached_tokens', 'cost_usd')}, model=u.get('model', ''), effort=u.get('effort', '')))
-                m = re.match(r'\s*NAME: *(.+)\n+# (.+)\n+([\s\S]+)', out.get('text', '').replace('\r\n', '\n'))
-                bad = faults(f'{name}\n{title}\n{body}', '\n'.join(m.groups())) if m else ['格式不符']
-                if bad:
-                    tried.update(count=tried['count'] + 1, why='；'.join(bad)[:200])
-                    write_json(EN / f'{folder}.json', dict(have, tried=tried, rejected=out.get('text', '')))
-                    notes.append(f'{name}：英文翻译未通过检查（{tried["why"]}），稍后自动重试')
-                    again = later(1) if tried['count'] < 3 else None
-                else:
-                    write_json(EN / f'{folder}.json', dict(source=want, name=m.group(1).strip(), title=m.group(2).strip(), body=tidy(m.group(3).strip()), time=now(), model=u.get('model', '')))
-                    changed = True
-    except TimeoutError:
-        return None, False, None  # another sync is already translating
+    for folder, name, runs in research():
+        title, body = merged(runs[0])
+        want, have = source_mark(name, title, body), english(folder)
+        if have.get('source') == want:
+            continue
+        tried = have.get('tried', {}) if have.get('tried', {}).get('source') == want else dict(source=want, count=0)
+        if tried['count'] >= 3:
+            notes.append(f'{name}：英文翻译 3 次未通过检查（{tried.get("why", "")}），暂用上一版')
+            continue
+        if not st[provider]:
+            notes.append(f'{name}：{cli.LABEL[provider]} 已停用，英文版未更新')
+            continue
+        used = usage_summary(reg)[provider]
+        if used['window'] >= used['window_cap'] or used['day'] >= used['day_cap']:
+            notes.append(f'{name}：已达到调用上限，英文版稍后自动更新')
+            again = later(30)
+            continue
+        try:
+            out = invoke(provider, PROMPT.format(name=name, title=title, body=body), EN, network=False, timeout=1200, log=EN / f'{folder}.log', read=EN, **(dict(model=model) if model else {}))
+        except cli.Paused as e:
+            notes.append(f'{name}：英文版稍后自动更新（{str(e)[:120]}）')
+            resets = getattr(e, 'resets', None)
+            again = (resets + timedelta(minutes=2)).isoformat(timespec='seconds') if resets else later(30)
+            continue
+        u = out.get('usage') or {}
+        append_usage(dict(time=now(), run=runs[0]['id'], line='R', step='english', role='B06', provider=provider, seconds=out.get('seconds', 0),
+                          **{k: u.get(k, 0) for k in ('input_tokens', 'output_tokens', 'cached_tokens', 'cost_usd')}, model=u.get('model', ''), effort=u.get('effort', '')))
+        m = re.match(r'\s*NAME: *(.+)\n+# (.+)\n+([\s\S]+)', out.get('text', '').replace('\r\n', '\n'))
+        bad = faults(f'{name}\n{title}\n{body}', '\n'.join(m.groups())) if m else ['格式不符']
+        if bad:
+            tried.update(count=tried['count'] + 1, why='；'.join(bad)[:200])
+            write_json(EN / f'{folder}.json', dict(have, tried=tried, rejected=out.get('text', '')))
+            notes.append(f'{name}：英文翻译未通过检查（{tried["why"]}），稍后自动重试')
+            again = later(1) if tried['count'] < 3 else None
+        else:
+            write_json(EN / f'{folder}.json', dict(source=want, name=m.group(1).strip(), title=m.group(2).strip(), body=tidy(m.group(3).strip()), time=now(), model=u.get('model', '')))
+            changed = True
     return notes, changed, again
 
 
 # ---------------------------------------------------------------- website pages
 
 WORDS = dict(
-    zh=dict(html='zh-CN', nav=('首页', '研究', '工具', '关于'), menu='菜单', foot='遥感、空间建模与实用工具。', other='English', figures='典型区域图表', projects='研究项目',
+    zh=dict(html='zh-CN', nav=('首页', '研究', '工具', '关于'), menu='菜单', foot='遥感、空间建模与实用工具。', other='English', figures='典型区域图表', projects='研究项目', papers='已发布成果', wips='进行中的项目', result='论文与成果页面', courses='课程', courses_intro='已发布的视频课程。', all_courses='全部课程',
             files='GitHub：代码、运行记录与审核意见', wip=NOTICE, done='本项目已通过最终验收。', stale='',
             intro='正在进行的遥感与地学研究。研究由 AI 智能体流水线协助完成，方向和成品由 Phil 审核。', desc='正在进行的遥感与地学研究：研究问题、方法、图表和进度。', repo='GitHub 代码库', platform='平台程序与说明'),
-    en=dict(html='en-AU', nav=('Home', 'Research', 'Tools', 'About'), menu='Menu', foot='Remote sensing, spatial modelling and practical tools.', other='中文', figures='Regional figures', projects='Research projects',
+    en=dict(html='en-AU', nav=('Home', 'Research', 'Tools', 'About'), menu='Menu', foot='Remote sensing, spatial modelling and practical tools.', other='中文', figures='Regional figures', projects='Research projects', papers='Published results', wips='Projects', result='Paper and results', courses='Courses', courses_intro='Published video courses.', all_courses='All courses',
             files='GitHub: code, run records and review notes (in Chinese)', wip='This page is updated automatically and translated from Chinese by AI. The research is in progress and may change; please do not cite results before final acceptance.',
             done='This project has passed final acceptance. This page was translated from Chinese by AI.', stale=' The Chinese page has been revised since this translation; an update is pending.',
             intro='Remote-sensing and geoscience research in progress. An AI agent pipeline assists the work; Phil approves the direction and the final result.', desc='Remote-sensing and geoscience research in progress: questions, methods, figures and status.', repo='GitHub repository', platform='Platform code and documents (in Chinese)'))
@@ -331,10 +332,10 @@ STATUS_EN = {'QUEUED': 'Queued', 'RUNNING': 'In progress', 'WAITING_H1': 'Awaiti
 def progress_en(s):
     steps = expand(s['line'])
     done = sum(s['steps'].get(x['id'], {}).get('status') == 'done' for x in steps)
-    return f'{STATUS_EN.get(s["status"], s["status"])}, {done} of {len(steps)} steps completed'
+    return ('Under revision · ' if redoing(s) else '') + f'{STATUS_EN.get(s["status"], s["status"])}, {done} of {len(steps)} steps completed'
 
 
-def _page(lang, path, other, title, desc, body):
+def _page(lang, path, other, title, desc, body, section='analysis'):
     """path = folder of this page from the site root; other = folder of the same page in the other language."""
     w, e, site, up = WORDS[lang], html.escape, registry()['publishing']['site'], '../' * path.count('/')
     pre = 'zh/' if lang == 'zh' else ''
@@ -361,7 +362,7 @@ def _page(lang, path, other, title, desc, body):
   <link rel="icon" href="{up}assets/img/logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="{up}assets/css/style.css">
 </head>
-<body data-root="{up}" data-section="analysis">
+<body data-root="{up}" data-section="{section}">
   <header class="site-header">
     <div class="container">
       <a class="brand" href="{up}{pre}index.html"><img src="{up}assets/img/logo.svg" alt="" width="26" height="26">OzAtlas</a>
@@ -398,6 +399,58 @@ def _short(text, size):
     return text if len(text) <= size else text[:size].rsplit(' ', 1)[0].rstrip(',;，；') + '…'
 
 
+def products(line):
+    """Public products of one pipeline, newest first: only what Phil published to the website at H2."""
+    out = [(s, c) for s in list_runs() if s['line'] == line and (c := publisher.online(s).get('website')) and c.get('card')]
+    return sorted(out, key=lambda x: x[1].get('finished') or '', reverse=True)
+
+
+def product_cards(line, lang, up=''):
+    """up = way from the page to the folder that holds the product folders."""
+    out = []
+    for _, c in products(line):
+        k, slug = c['card'], c['prefix'].rstrip('/').split('/')[-1]
+        out.append(f'<a class="card" href="{up}{html.escape(slug)}/index.html"><h3>{html.escape(tidy(k["title_" + lang]))}</h3><p>{html.escape(tidy(k["summary_" + lang]))}</p><div class="meta">{html.escape((c.get("finished") or "")[:10])}</div></a>')
+    return ''.join(out)
+
+
+SCRIPT = '''/* Generated by AI Workflow: software and courses that were accepted and published. Do not edit, it is rewritten.
+   Loaded by tools/index.html and zh/tools/index.html between content.js and render.js. */
+(function () {
+  var OZ = window.OZ; if (!OZ) return;
+  var tools = %s;
+  var courses = %s;
+  OZ.tools = (OZ.tools || []).concat(tools.filter(function (t) { return !(OZ.tools || []).some(function (x) { return x.id === t.id; }); }));
+  var list = document.querySelector('[data-render="tools-list"]'), zh = document.documentElement.lang.indexOf('zh') === 0;
+  if (!list || !courses.en) return;
+  list.closest('section').insertAdjacentHTML('afterend', zh ? courses.zh : courses.en);
+})();
+'''
+
+
+def build_products():
+    """Lists of published software and courses. The software appears in the existing Tools list through one small data file."""
+    pub, tools, files, block = registry()['publishing'], [], {}, {}
+    for s, c in products('S'):
+        k = c['card']
+        item = dict(id=c['prefix'].rstrip('/').split('/')[-1], name=dict(en=tidy(k['title_en']), zh=tidy(k['title_zh'])), summary=dict(en=tidy(k['summary_en']), zh=tidy(k['summary_zh'])),
+                    platforms=['windows'], version=k['version'], date=(c.get('finished') or '')[:10])
+        if any(f['dest'] == 'icon.png' for f in c['files']):
+            item['iconImg'] = 'icon.png'
+        if url := publisher.online(s).get('release', {}).get('download'):
+            item['download'] = url
+        tools.append(item)
+    if products('E'):
+        base = pub['site_paths']['E']
+        for lang, other in (('en', 'zh'), ('zh', 'en')):
+            w, home = WORDS[lang], ('zh/' if lang == 'zh' else '') + base
+            files[home + 'index.html'] = _page(lang, home, ('zh/' if other == 'zh' else '') + base, w['courses'], w['courses_intro'], f'''    <section class="page-head"><div class="container"><div class="eyebrow">// COURSES</div><h1>{w["courses"]}</h1><p>{w["courses_intro"]}</p></div></section>
+    <section class="section" style="padding-top:20px"><div class="container"><div class="grid">{product_cards("E", lang)}</div></div></section>''', 'tools')
+            block[lang] = f'<section class="section" id="courses"><div class="container"><div class="section-head"><h2><span class="kicker">// COURSES</span>{w["courses"]}</h2><a href="../{base}index.html">{w["all_courses"]} →</a></div><div class="grid">{product_cards("E", lang, "../" + base)}</div></div></section>'
+    files[pub['sync']['list_script']] = (SCRIPT % tuple(json.dumps(x, ensure_ascii=False, indent=2) for x in (tools, block))).encode()
+    return files
+
+
 def build_site():
     pub, e = registry()['publishing'], html.escape
     homes = dict(zh=pub['sync']['site_path'], en=pub['sync']['site_path_en'])
@@ -418,10 +471,13 @@ def build_site():
             pics = '../' * path.count('/') + homes['zh'] + slug + '/figures/'
             gallery = f'<h2>{w["figures"]}</h2><div class="gallery">' + ''.join(
                 f'<figure><img src="{pics}{quote(p.name)}" alt="{e(p.stem)}" loading="lazy"><figcaption>{e(p.stem)}</figcaption></figure>' for p in figs) + '</div>' if figs else ''
+            results = ''.join(f'<div class="actions"><a class="btn btn-primary btn-sm" href="../{e(c["prefix"].rstrip("/").split("/")[-1])}/index.html">{w["result"]}: {e(tidy(c["card"]["title_" + lang]))}</a></div>'
+                              for r, c in products('R') if r['project'] == s['project'])
             files[path + 'index.html'] = _page(lang, path, homes[other] + (f'{slug}/' if other in texts else ''), ti, _short(lead, 155), f'''    <article class="article">
       <div class="breadcrumb"><a href="../index.html">{w["projects"]}</a> / {e(nm)}</div>
       <h1>{e(ti)}</h1>
       <div class="byline"><span>{e(nm)}</span><span>{e(pr)}</span><a href="{e(gh)}">{w["files"]}</a></div>
+      {results}
       <div class="note">{e((w["done"] if s["status"] == "ACCEPTED" else w["wip"]) + extra)}</div>
       {render(bo)}
       {gallery}
@@ -429,14 +485,16 @@ def build_site():
             cards[lang].append(f'<a class="card" href="{slug}/index.html"><div class="tags"><span class="tag">{e(nm)}</span></div><h3>{e(ti)}</h3><p>{e(_short(lead, 260))}</p><div class="meta">{e(pr)}</div></a>')
         files.update({f'{homes["zh"]}{slug}/figures/{p.name}': p.read_bytes() for p in figs})
     for lang, other in (('zh', 'en'), ('en', 'zh')):
-        w = WORDS[lang]
+        w, papers = WORDS[lang], product_cards('R', lang)
+        done = f'<section class="section" style="padding-top:20px"><div class="container"><div class="section-head"><h2>{w["papers"]}</h2></div><div class="grid">{papers}</div></div></section>' if papers else ''
         files[homes[lang] + 'index.html'] = _page(lang, homes[lang], homes[other], w['projects'], w['desc'], f'''    <section class="page-head"><div class="container">
       <div class="eyebrow">// PROJECTS</div><h1>{w["projects"]}</h1>
       <p>{w["intro"]}</p>
       <div class="actions"><a class="btn btn-ghost btn-sm" href="https://github.com/{e(repo)}">{w["repo"]}</a><a class="btn btn-ghost btn-sm" href="https://github.com/{e(repo)}/tree/HEAD/AI_Workflow">{w["platform"]}</a></div>
     </div></section>
-    <section class="section" style="padding-top:20px"><div class="container"><div class="grid">{"".join(cards[lang])}</div></div></section>''')
-    return files
+    {done}
+    <section class="section" style="padding-top:20px"><div class="container">{f'<div class="section-head"><h2>{w["wips"]}</h2></div>' if papers else ""}<div class="grid">{"".join(cards[lang])}</div></div></section>''')
+    return {**files, **build_products()}
 
 
 # ---------------------------------------------------------------- safety and upload
@@ -454,8 +512,7 @@ def check(files):
             raise Blocked(f'{path} 疑似包含密钥，已停止上传。请先删除其中的密钥')
 
 
-def blob_sha(data):
-    return hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest()
+blob_sha = publisher.blob_sha
 
 
 def push(repo, branch, files, prefix, message):
@@ -511,8 +568,7 @@ def push(repo, branch, files, prefix, message):
         size += len(data) if 'content' in row else 0
     for t in [*batches, tree]:
         base = call('github', 'POST', gh(f'{repo}/git/trees'), dict(base_tree=base, tree=t))['sha']
-    owner = (settings().get('research_repo') or repo).split('/')[0]
-    who = dict(name='AI Workflow', email=f'{owner}@users.noreply.github.com')  # never Phil's real address
+    who = publisher.author(repo)
     result['commit'] = call('github', 'POST', gh(f'{repo}/git/commits'), dict(message=message, tree=base, parents=[parent], author=who, committer=who))['sha']
     call('github', 'PATCH', gh(f'{repo}/git/refs/heads/{quote(branch)}'), dict(sha=result['commit'], force=False))
     return result
@@ -525,63 +581,65 @@ def ready():
     return bool(st.get('github_sync') and st.get('research_repo') and keys.bound('research'))
 
 
-def mark(runs=None):
-    """Changes when a run reaches a new step or state, Phil decides something, or the platform itself changes."""
-    runs = [(s['id'], s['status'], s.get('cursor'), len(s.get('decisions', []))) for s in (runs if runs is not None else list_runs()) if s['line'] == 'R']
-    return hashlib.sha256(json.dumps([sorted(runs), [(p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in platform_paths()]]).encode()).hexdigest()
+def slot():
+    """The latest daily update time that has passed."""
+    now_ = datetime.now().astimezone()
+    today = now_.replace(hour=registry()['publishing']['sync']['hour'], minute=0, second=0, microsecond=0)
+    return today if now_ >= today else today - timedelta(days=1)
 
 
-def _upload(notes=None):
-    """Repository first, then the website. The result is kept for the workbench."""
-    st = settings()
-    pub = registry()['publishing']
-    with file_lock(publisher.GIT_LOCK, timeout=600):
-        old = read_json(STATUS, {}) or {}
-        out = dict(started=now(), mark=mark(), last_ok=old.get('last_ok'), repo=old.get('repo'), site=old.get('site'), error=None, notes=old.get('notes') if notes is None else notes)
-        write_json(STATUS, dict(out, running=True))
-        try:
+def _upload(out, only=('repo', 'site')):
+    """Repository first, then the website: at most one commit each."""
+    st, pub = settings(), registry()['publishing']
+    try:
+        with file_lock(publisher.GIT_LOCK, timeout=600):
             publisher.need(st.get('research_repo'), '尚未设置科研代码库')
             for key, repo, branch, make, prefix in (('repo', st['research_repo'], None, build_repo, ''),
                                                     ('site', pub['site_repo'], pub['site_branch'], build_site, pub['sync']['site_path'])):
+                if key not in only:
+                    continue
                 if key == 'site' and not keys.bound('github'):
                     out['error'] = '网站令牌未绑定，只同步了代码库'
                     continue
                 files = make()
                 check(files)
-                r = push(repo, branch, files, prefix, 'Sync research projects')
-                last = (old.get(key) or {}).get('commit')
-                out[key] = dict(r, commit=r['commit'] or last, time=now(), url=f'https://github.com/{repo}' if key == 'repo' else pub['site'] + prefix)
-            if not out['error']:
-                out['last_ok'] = now()
+                r = push(repo, branch, files, prefix, 'Daily update')
+                out[key] = dict(r, commit=r['commit'] or (out.get(key) or {}).get('commit'), time=now(), url=f'https://github.com/{repo}' if key == 'repo' else pub['site'] + prefix)
+        if not out['error']:
+            out['last_ok'] = now()
+    except Exception as e:
+        out['error'] = (str(e) or type(e).__name__)[:400]
+
+
+def sync(invoke=None, late=False):
+    """Translate what changed, then upload both languages together. If the translation has to wait (quota), the Chinese pages
+    go online anyway and the English ones follow: late=True only looks for a translation that has become possible."""
+    lock = file_lock(EN / 'sync.lock', timeout=0.2)
+    try:
+        lock.__enter__()
+    except TimeoutError:  # another process is syncing and will finish the job
+        return dict(read_json(STATUS, {}) or {}, again=(datetime.now().astimezone() + timedelta(minutes=5)).isoformat(timespec='seconds') if late else None)
+    try:
+        old, again = read_json(STATUS, {}) or {}, None
+        out = {k: old.get(k) for k in ('started', 'last_ok', 'repo', 'site', 'error', 'notes')}
+        if not late:
+            out.update(started=now(), error=None)
+            write_json(STATUS, dict(out, running=True))
+        try:
+            out['notes'], changed, again = translate(invoke)
         except Exception as e:
-            out['error'] = (str(e) or type(e).__name__)[:400]
+            out['notes'], changed = [f'英文版未更新：{(str(e) or type(e).__name__)[:200]}'], False
+        if not late or changed:
+            _upload(out, ('site',) if late else ('repo', 'site'))
         out['finished'] = now()
         write_json(STATUS, out)
-    return out
-
-
-def sync(invoke=None):
-    """The Chinese pages go online at once; the English ones follow as soon as they are translated."""
-    out, again = _upload(), None
-    if out['error']:
-        return out
-    try:
-        notes, changed, again = translate(invoke)
-    except Exception as e:
-        notes, changed = [f'英文版未更新：{(str(e) or type(e).__name__)[:200]}'], False
-    if notes is None:  # another sync is translating and will upload the result
-        return out
-    if changed:
-        out = _upload(notes)
-    elif notes != out['notes']:
-        with file_lock(publisher.GIT_LOCK, timeout=600):
-            out = dict(read_json(STATUS, {}) or {}, notes=notes)
-            write_json(STATUS, out)
-    return dict(out, again=again)
+        return dict(out, again=again)
+    finally:
+        lock.__exit__(None, None, None)
 
 
 def run():
-    """Sync, and when an English version has to wait for the quota, stay in the background until it is back."""
+    """The daily update. When an English version has to wait for the quota, stay in the background until it is back."""
     out = sync()
     if not out.get('again'):
         return out
@@ -590,25 +648,12 @@ def run():
             for _ in range(48):
                 pause = datetime.fromisoformat(out['again']) - datetime.now().astimezone()
                 time.sleep(min(max(pause.total_seconds(), 60), 6 * 3600))
-                out = sync() if ready() else {}
+                out = sync(late=True) if ready() else {}
                 if not out.get('again'):
                     break
     except TimeoutError:
         pass
     return out
-
-
-def follow(run_id):
-    """For a run whose process started before this program knew about syncing: check every minute until that process ends."""
-    pid = lambda: (load_run(run_id).get('runner') or {}).get('pid') if load_run(run_id)['status'] == 'RUNNING' else None
-    with file_lock(EN / 'follow.lock', timeout=0.2):
-        first, more = pid(), True
-        while more:
-            more = first is not None and pid() == first
-            if ready() and (due() or not more):
-                sync()
-            if more:
-                time.sleep(60)
 
 
 def trigger():
@@ -621,19 +666,20 @@ def trigger():
     return True
 
 
-def due(runs=None):
+def due():
+    """Once a day; a failed or interrupted update is tried again after half an hour."""
     last = read_json(STATUS, {}) or {}
-    ago = lambda t: datetime.now().astimezone() - datetime.fromisoformat(t) if t else timedelta(days=99)
-    if ago(last.get('started')) < timedelta(minutes=30 if last.get('error') else 1):
-        return False
-    if last.get('notes') and ago(last.get('started')) > timedelta(minutes=30):
-        return True  # an English version is still missing
-    return bool(last.get('error')) or ago(last.get('last_ok')) > timedelta(hours=24) or last.get('mark') != mark(runs)
+    if not last.get('started'):
+        return True
+    started = datetime.fromisoformat(last['started'])
+    if last.get('error') or not last.get('finished'):
+        return datetime.now().astimezone() - started > timedelta(minutes=30)
+    return started < slot()
 
 
 def view():
     last = read_json(STATUS, {}) or {}
-    return dict(on=bool(settings().get('github_sync')), ready=ready(), **{k: last.get(k) for k in ('started', 'finished', 'last_ok', 'error', 'notes', 'repo', 'site')},
+    return dict(on=bool(settings().get('github_sync')), ready=ready(), next=(slot() + timedelta(days=1)).isoformat(timespec='minutes'), **{k: last.get(k) for k in ('started', 'finished', 'last_ok', 'error', 'notes', 'repo', 'site')},
                 running=bool(last.get('running')) and datetime.now().astimezone() - datetime.fromisoformat(last['started']) < timedelta(minutes=30))
 
 
@@ -649,7 +695,5 @@ if __name__ == '__main__':
             print(name, len(files), 'files', round(sum(map(len, files.values())) / 1e6, 2), 'MB')
     elif sys.argv[1:] == ['run']:
         print(json.dumps(run(), ensure_ascii=False, indent=2))
-    elif sys.argv[1:2] == ['follow'] and len(sys.argv) == 3:
-        follow(sys.argv[2])
     else:
         raise SystemExit(__doc__)

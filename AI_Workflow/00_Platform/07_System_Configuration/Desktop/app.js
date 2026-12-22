@@ -142,7 +142,7 @@ function runPage() {
   if (live) actions.push('<button data-act="pause">' + (s.current === 'download' ? '暂停下载' : '步骤结束后暂停') + '</button>');
   if (!live && ['PAUSED', 'BLOCKED', 'QUEUED', 'RUNNING'].includes(st)) actions.push('<button class="primary" data-act="resume">' + (s.resume_at ? '立即继续' : '继续') + '</button>');
   if (st === 'PAUSED' && s.resume_at) actions.push('<button data-act="pause">取消自动继续</button>');
-  if (!['ACCEPTED', 'CANCELLED'].includes(st)) actions.push('<button class="danger" data-act="cancel">终止</button>');
+  if (!['ACCEPTED', 'CANCELLED'].includes(st)) actions.push(`<button class="danger" data-act="cancel">${s.revising ? '放弃修订' : '终止'}</button>`);
   actions.push('<button data-act="openProject">打开项目目录</button>');
   if (detailData.board) actions.push('<button data-act="openBoard">Paperclip 工单</button>');
   let gate = '';
@@ -162,6 +162,7 @@ function runPage() {
       <button data-act="reject" data-gate="${g}">退回修改</button></div>
       <button class="primary" data-act="approve" data-gate="${g}">${g === 'H1' ? '批准方向，开始制作' : '验收通过，归档并发布所选渠道'}</button></div></div>`;
   }
+  if (st === 'ACCEPTED') gate = reviseCard(s, choices.revise || []);
   let blocked = '';
   if (needs(s)) blocked = needCard(s);
   else if (live && s.current === 'download' && s.download) blocked = downloadCard(s.download);
@@ -170,10 +171,10 @@ function runPage() {
       <div class="row" style="margin-top:8px"><button class="primary" data-act="resume">${st === 'BLOCKED' ? '再给一次机会（重新执行该步）' : '继续'}</button>
       ${st === 'BLOCKED' ? '<button data-act="continueIssues">带遗留问题继续往下走</button>' : ''}</div></div>`;
   }
-  return `<div class="card"><div class="row spread"><div><span class="tag ${s.line}">${LINE[s.line]}</span> <span class="st ${st}">${statusText(s) || st}</span>
+  return `<div class="card"><div class="row spread"><div><span class="tag ${s.line}">${LINE[s.line]}</span> <span class="st ${st}">${statusText(s) || st}</span>${(s.revisions || []).length ? ` <span class="tag">第 ${s.revisions.length + 1} 版${s.revising ? '（修订中，已发布的版本仍在线）' : ''}</span>` : ''}
     <h1 style="margin-top:8px">${esc(s.direction.slice(0, 120))}</h1>
     <p class="small muted">${esc(s.id)} · ${esc(s.project_name)}（${esc(s.project)}）· 创建 ${esc(s.created.slice(0, 16).replace('T', ' '))}</p>
-    <p class="small muted">用量 ${s.usage.calls} 次（Claude ${s.usage.claude} / Codex ${s.usage.codex}），上限 ${D.budget.per_run_calls[s.line]} 次 · ${Math.round(s.usage.seconds / 60)} 分钟${s.models ? ' · 模型：' + Object.values(s.models).map(m => esc((m.model === 'opus' ? '最新 Opus' : m.model) + ' ' + m.effort)).join('、') : ''}${(detailData.sync.errors || []).length ? ' · <span style="color:var(--warn)">看板同步：' + esc(detailData.sync.errors.join('；')) + '</span>' : ''}</p></div>
+    <p class="small muted">用量 ${s.usage.calls} 次（Claude ${s.usage.claude} / Codex ${s.usage.codex}），上限 ${D.budget.per_run_calls[s.line] * (1 + (s.revisions || []).length)} 次 · ${Math.round(s.usage.seconds / 60)} 分钟${s.models ? ' · 模型：' + Object.values(s.models).map(m => esc((m.model === 'opus' ? '最新 Opus' : m.model) + ' ' + m.effort)).join('、') : ''}${(detailData.sync.errors || []).length ? ' · <span style="color:var(--warn)">看板同步：' + esc(detailData.sync.errors.join('；')) + '</span>' : ''}</p></div>
     <div class="row">${actions.join('')}</div></div>
     <p class="small" style="margin-top:8px"><b>参考资料</b> ${(s.references || []).map(r => esc(r.name)).join('、') || '<span class="muted">未添加。AI 只能读本项目里的文件，其他位置的资料请在这里添加。</span>'} ${['ACCEPTED', 'CANCELLED'].includes(st) ? '' : '<a data-act="addRefs">添加</a>'}</p></div>${gate}${blocked}
     ${publishState(s)}
@@ -181,6 +182,15 @@ function runPage() {
       <div class="card"><h3>流水线</h3><div class="timeline">${steps.map((x, i) => stepRow(x, i, s)).join('')}</div></div>
       <div class="card"><h3>运行记录</h3><div class="log">${(s.history || []).slice(-80).reverse().map(h => `<div><span class="muted">${esc(h.time.slice(11, 16))}</span> ${esc(h.text)}</div>`).join('')}</div></div>
     </div>`;
+}
+function reviseCard(s, opts) {
+  const live = s.online.length > 0;
+  return `<div class="card" style="margin-top:14px"><details id="reviseBox"><summary><b>修订${live ? '已发布' : ''}成品</b> <span class="small muted">发现错误或需要补充时使用，由 AI 修改</span></summary>
+    <p class="small muted" style="margin-top:8px">写明要更正什么，再选从哪一步开始。这一步和后面的步骤会重做，然后回到 H2 请你验收。${live ? '验收前，现有版本一直在线；你在 H2 勾选网站后，新版才替换旧页，旧版保留在 GitHub 历史中。已发布的视频不能替换。' : ''}</p>
+    <label>要更正的内容</label><textarea id="note" maxlength="4000"></textarea>
+    <div class="row spread" style="margin-top:10px"><div class="row"><span class="small muted">从这一步开始：</span><select id="restart" style="width:auto"><option value="">请选择</option>${opts.map(o => `<option value="${esc(o.id)}">${esc(o.title)}（${esc(o.role)}）</option>`).join('')}</select></div>
+    <button class="primary" data-act="revise">开始修订</button></div>
+    <p class="small muted" style="margin-top:6px">只改网页或简介，选「网站页面与开源发布包」；改内容本身，选出错的那一步。</p></details></div>`;
 }
 function talkBox(s) {
   const all = s.discussion || [], last = all.map(m => !!m.proposal).lastIndexOf(true);
@@ -216,7 +226,8 @@ function publishChoice() {
   const local = new Date(Date.now() + 864e5 - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
   return `<h3 style="margin-top:14px">发布渠道（勾选即批准公开以下内容，不勾选则只归档）</h3>
     ${Object.entries(pv).map(([c, v]) => `<div class="card" style="margin-top:6px;padding:8px 12px"><label style="margin:0;color:var(--ink)"><input type="checkbox" class="chan" id="ch-${c}" value="${c}" style="width:auto" ${v.problem ? 'disabled' : ''}> <b>${esc(v.name)}</b>
-      ${v.problem ? `<span class="small" style="color:var(--warn)">暂不可发布：${esc(v.problem)}</span>` : `<span class="small muted">${v.posts.length ? v.posts.length + ' 条视频' : v.files.length + ' 个文件 → ' + esc(v.url)}</span>`}</label>
+      ${v.problem ? `<span class="small" style="color:var(--warn)">暂不可发布：${esc(v.problem)}</span>` : `<span class="small muted">${v.posts.length ? v.posts.length + ' 条视频' : v.files.length + ' 个文件 → ' + esc(v.url) + (v.replaces ? '（替换现有版本）' : '')}</span>`}</label>
+      ${v.card ? `<p class="small">列表显示：<b>${esc(v.card.title_zh)}</b> ${esc(v.card.summary_zh)}<br><b>${esc(v.card.title_en)}</b> ${esc(v.card.summary_en)}</p>` : ''}
       ${v.problem ? '' : `<details><summary class="small">查看将公开的内容</summary>${v.posts.map(p => `<p class="small"><b>${esc(p.key)} ${esc(p.title || '')}</b>（${esc(p.file)}）</p><div class="doc" style="max-height:150px">${esc(p.text)}</div>`).join('')}${v.files.slice(0, 80).map(f => `<p class="small">${esc(f.dest)} <span class="muted">← ${esc(f.path)}</span></p>`).join('')}${v.files.length > 80 ? `<p class="small muted">另有 ${v.files.length - 80} 个文件，见候选清单</p>` : ''}</details>`}</div>`).join('')}
     ${social ? `<div class="grid g2" style="margin-top:8px"><div><label>Socialync 资料组 <a data-act="conns">读取账号</a></label><select id="profile">${profiles.length ? profiles.map(p => `<option value="${esc(p.id)}">${esc(p.name || p.id)}：${esc(Object.entries(p.accounts).map(([k, a]) => k + (a.ok ? ' ' + (a.name || '') : '（需重连）')).join('、') || '无账号')}</option>`).join('') : `<option value="">${D.keys.social ? '点上方「读取账号」' : '尚未绑定，请到「模型与环境」绑定'}</option>`}</select></div>
       <div><label>首集发布时间（本机时间）</label><input id="start" type="datetime-local" value="${local}"></div>
@@ -332,9 +343,9 @@ function accountsPage() {
 let doctorResult = null;
 function syncBox() {
   const g = D.gitSync, line = (name, r) => r ? `<p class="small">${name}：<a href="#" data-act="openSync" data-to="${name === '网站' ? 'site' : 'repo'}">${esc(r.url.replace('https://', ''))}</a> · ${r.files} 个文件，上次更新 ${r.changed} 个${r.removed ? `，删除 ${r.removed} 个` : ''}</p>${(r.skipped || []).slice(0, 5).map(x => `<p class="small muted">未覆盖：${esc(x)}</p>`).join('')}` : '';
-  return `<div class="syncbox"><div class="row spread"><b>科研项目自动同步</b><label class="small"><input type="checkbox" data-act="syncOnOff" ${g.on ? 'checked' : ''}> 开启</label></div>
-    <p class="small muted">把平台程序、角色配置、说明文档、项目说明、代码、典型区域图表、运行记录和审核意见同步到科研代码库，并更新网站的中英文研究项目页（英文由 AI 翻译）。<b>两处都是公开的。</b>原始数据和其他文件不上传。</p>
-    ${g.error ? `<p class="small" style="color:var(--bad)">⚠ ${esc(g.error)}</p>` : ''}<p class="small">${g.running ? '⏳ 正在同步…' : g.last_ok ? '✅ 上次成功：' + esc(g.last_ok.slice(5, 16).replace('T', ' ')) : '还没有同步过'}</p>${(g.notes || []).map(x => `<p class="small muted">${esc(x)}</p>`).join('')}${line('代码库', g.repo)}${line('网站', g.site)}
+  return `<div class="syncbox"><div class="row spread"><b>GitHub 与网站每日更新</b><label class="small"><input type="checkbox" data-act="syncOnOff" ${g.on ? 'checked' : ''}> 开启</label></div>
+    <p class="small muted">把平台程序、角色配置、说明文档、项目说明、代码、典型区域图表、运行记录和审核意见同步到科研代码库，并更新网站的中英文研究项目页（英文由 AI 翻译）。你在 H2 批准发布的论文、软件和课程会自动加入网站的中英文列表。<b>两处都是公开的。</b>原始数据和其他文件不上传。</p>
+    ${g.error ? `<p class="small" style="color:var(--bad)">⚠ ${esc(g.error)}</p>` : ''}<p class="small">${g.running ? '⏳ 正在同步…' : g.last_ok ? '✅ 上次成功：' + esc(g.last_ok.slice(5, 16).replace('T', ' ')) : '还没有同步过'}${g.on ? ' · 每天更新一次，下次 ' + esc(g.next.slice(5, 16).replace('T', ' ')) : ''}</p>${(g.notes || []).map(x => `<p class="small muted">${esc(x)}</p>`).join('')}${line('代码库', g.repo)}${line('网站', g.site)}
     <button data-act="gitSync" ${g.ready && !g.running ? '' : 'disabled'}>立即同步</button></div>`;
 }
 
@@ -462,13 +473,19 @@ document.addEventListener('click', async e => {
     n.value = next; putNote = p; n.scrollIntoView({block: 'center'}); n.focus();
     return toast(next.length > 4000 ? `意见共 ${next.length} 字，超过 4000 字，请精简` : '已放入，可以继续修改；确认后点「退回修改」', next.length > 4000);
   }
+  if (a === 'revise') {
+    const note = $('#note').value.trim(), restart = $('#restart').value;
+    if (note.length < 2) return toast('请写明要更正什么', true);
+    if (!restart) return toast('请选择从哪一步开始', true);
+    return act({cmd: 'revise', id: runId, note, restart});
+  }
   if (a === 'reject') {
     const note = $('#note').value.trim();
     if (note.length < 2) return toast('退回时请写明修改意见', true);
     return act({cmd: 'reject', id: runId, gate: t.dataset.gate, note, restart: $('#restart').value});
   }
   if (['pause', 'resume', 'continueIssues'].includes(a)) return act({cmd: a, id: runId});
-  if (a === 'cancel') { if (confirm('终止后该运行不再继续（已有文件保留）。确认终止？')) act({cmd: 'cancel', id: runId}); return; }
+  if (a === 'cancel') { if (confirm(detailData.run.revising ? '放弃本次修订，恢复为已验收的版本？这次修改的内容不保留。' : '终止后该运行不再继续（已有文件保留）。确认终止？')) act({cmd: 'cancel', id: runId}); return; }
   if (a === 'openProject') return act({cmd: 'open', id: runId, path: ''});
   if (a === 'saveRole') { const id = t.dataset.role; return act({cmd: 'role', role: id, note: $('#note-' + id).value}); }
   if (a === 'rolesDefault') { if (confirm('把所有角色的模型和交叉验证方式恢复为默认？长期要求不受影响。')) act({cmd: 'rolesDefault'}); return; }
