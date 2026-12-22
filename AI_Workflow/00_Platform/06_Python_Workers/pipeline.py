@@ -73,7 +73,7 @@ def notify(run_id, kind='update'):
         integrations.notify(run_id, kind)
     except Exception:
         pass
-    if run_id.startswith('R-') and kind not in ('step', 'diagnosis', 'created'):  # a decision, a gate, a pause or the end
+    if run_id.startswith('R-') and kind not in ('diagnosis', 'created'):  # a step, a decision, a gate, a pause or the end
         try:
             import gitsync
             gitsync.trigger()

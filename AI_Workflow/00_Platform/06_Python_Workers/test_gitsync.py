@@ -1,5 +1,6 @@
 """Offline tests for the GitHub and website mirror: a small in-memory Git server replaces the network."""
 import sys, json, base64, unittest, re
+from datetime import datetime, timedelta
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_pipeline import common, pipeline, FakeAgent
@@ -142,6 +143,11 @@ class GitSyncTest(unittest.TestCase):
         for s in common.list_runs():
             common.run_path(s['id']).unlink()
         gitsync.STATUS.unlink(missing_ok=True)
+        for f in gitsync.EN.glob('*.json'):
+            f.unlink()
+        self.calls, self.reply = [], self.good
+        import agent_cli
+        agent_cli.invoke = lambda *a, **k: (self.calls.append((a, k)), dict(text=self.reply(a[1]), seconds=1, usage={}))[1]
         self.git = publisher.TRANSPORT = Git()
         keys.secret, keys.bound = (lambda s: 'test-key-' + s), (lambda s: True)
         common.save_settings(dict(research_repo=REPO, github_sync=True))
@@ -160,6 +166,65 @@ class GitSyncTest(unittest.TestCase):
             r.update(status='WAITING_H1', decisions=[dict(gate='H1', action='reject', note='请改问题\n第二行', time=common.now())])
             r['steps']['analysis']['status'] = 'done'
         self.p = 'projects/' + s['project'].split('/')[1] + '/'
+
+    @staticmethod
+    def good(prompt):
+        """A stand-in translator: every run of Chinese becomes a word, structure and links stay."""
+        src = prompt.split('<<<SOURCE\n')[1].split('\nSOURCE>>>')[0]
+        return re.sub(r'[\u3000-\u303f\uff00-\uffef]', ' ', re.sub(r'[\u4e00-\u9fff]+', 'word', src))
+
+    def page(self, lang='en'):
+        path = ('' if lang == 'en' else 'zh/') + 'research/' + self.p.split('/')[1].lower().replace('_', '-') + '/index.html'
+        return self.git.file(SITE, path).decode() if path in self.git.tree(SITE) else None
+
+    def test_chinese_first_then_english_without_help(self):
+        seen = []
+        self.reply = lambda p: (seen.append((self.page('zh') is not None, self.page('en'))), self.good(p))[1]
+        out = gitsync.sync()
+        self.assertEqual((seen, out['error'], out['notes']), ([(True, None)], None, []))
+        self.assertIn('lang="en-AU"', self.page())
+        self.assertNotRegex(re.sub(r'>中文<', '', self.page()), r'[\u4e00-\u9fff]')
+        self.assertNotIn('<script>alert', self.page())
+        gitsync.sync()
+        self.assertEqual(len(self.calls), 1)  # nothing changed, no new call
+        self.assertEqual(self.calls[0][1]['read'], gitsync.EN)  # read-only
+
+    def test_without_quota_the_old_english_page_stays_and_catches_up(self):
+        import agent_cli
+        gitsync.sync()
+        self.write(f'00_Requirements/{self.run_["id"]}/research_direction.md', DIRECTION.replace('筛选', '筛选 2027 年数据'))
+        back = datetime.now().astimezone() + timedelta(hours=2)
+
+        def limited(prompt):
+            raise agent_cli.Limit('额度用尽', back)
+        self.reply = limited
+        out = gitsync.sync()
+        self.assertIn('2027', self.page('zh'))
+        self.assertIn('an update is pending', self.page())
+        self.assertEqual(datetime.fromisoformat(out['again']).replace(microsecond=0), (back + timedelta(minutes=2)).replace(microsecond=0))
+        self.assertTrue(out['notes'])
+        self.reply, slept, gitsync.time.sleep = self.good, [], lambda s: slept.append(s)
+        out = gitsync.run()
+        self.assertIn('2027', self.page())
+        self.assertNotIn('an update is pending', self.page())
+        self.assertEqual(out['notes'], [])
+
+    def test_translation_check(self):
+        zh = '## 1 甲\n\n用反射率（[说明](https://a.org/x?b=1)）。共 1200 个，阈值 0.5。见[甲](https://doi.org/10.1/a(b))的方法'
+        en = '## 1 A\n\nUses reflectance ([notes](https://a.org/x?b=1)). In total 1,200, threshold 0.5. See the method of [A](https://doi.org/10.1/a(b))'
+        self.assertEqual(gitsync.faults(zh, en), [])
+        for old, new in (('0.5', '0.6'), ('x?b=1', 'x?b=2'), ('## 1 A', 'A'), ('Uses', '使用')):
+            self.assertTrue(gitsync.faults(zh, en.replace(old, new)), new)
+
+    def test_a_wrong_translation_is_not_published(self):
+        slept, gitsync.time.sleep = [], lambda s: slept.append(s)
+        self.reply = lambda p: self.good(p).replace('- **', '- 9999 **')
+        out = gitsync.run()
+        self.assertIsNone(self.page())
+        self.assertIn('多出数字 9999', out['notes'][0])
+        self.assertEqual(len(self.calls), 3)  # then it stops until the text changes
+        gitsync.sync()
+        self.assertEqual(len(self.calls), 3)
 
     def write(self, rel, data):
         f = self.base / rel
@@ -194,8 +259,8 @@ class GitSyncTest(unittest.TestCase):
         gitsync.sync()
         files = self.git.tree(SITE)
         self.assertEqual(self.git.file(SITE, 'index.html'), b'home')
-        self.assertTrue(all(k == 'index.html' or k.startswith('zh/research/') for k in files))
-        page = next(self.git.file(SITE, k).decode() for k in files if re.search(r'research/.+/index.html', k))
+        self.assertTrue(all(k == 'index.html' or k.startswith(('zh/research/', 'research/')) for k in files))
+        page = next(self.git.file(SITE, k).decode() for k in files if re.search(r'zh/research/.+/index.html', k))
         self.assertNotIn('<script>alert', page)
         self.assertNotIn('href="javascript:', page)
         self.assertIn('<table class="data">', page)

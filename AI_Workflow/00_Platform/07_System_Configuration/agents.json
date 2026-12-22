@@ -1,6 +1,6 @@
 {
   "schema": "ai-workflow-agents/4",
-  "version": "4.6.0",
+  "version": "4.7.0",
   "date": "2026-12-22",
   "owner": "Phil",
   "principle": "Phil 只提出问题与产品目标（H1 方向确认）并验收最终成品、选择发布渠道（H2）。其余步骤由 AI 角色按流水线自主完成；每个角色的模型和交叉验证方式由 Phil 在工作台「角色团队」选择；未改动时使用默认分工，其中 Codex 完成的产物都由 Claude Code 复核。",
@@ -417,7 +417,8 @@
         "参照 https://ozatlas.github.io/ 现有风格写独立页面（index.html，自包含 CSS，引用相对路径素材）",
         "科研：论文摘要、图表、代码库链接；软件：功能、截图、下载按钮（用 {{DOWNLOAD_URL}} 占位）；课程：大纲、分集、练习与资料",
         "写 GitHub 代码库 README 与 manifest.json 中的公开文件清单（不含原始大数据与任何凭证）",
-        "检查链接、单位、版权与 AI 披露"
+        "检查链接、单位、版权与 AI 披露",
+        "把科研项目说明译成英文，供网站英文页自动更新"
       ],
       "forbidden": [
         "修改或覆盖网站已有页面",
@@ -2331,6 +2332,7 @@
     "research_repo": null,
     "sync": {
       "site_path": "zh/research/",
+      "site_path_en": "research/",
       "figures": 4,
       "figure_mb": 5
     },

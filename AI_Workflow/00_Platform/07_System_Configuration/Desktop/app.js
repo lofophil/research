@@ -333,8 +333,8 @@ let doctorResult = null;
 function syncBox() {
   const g = D.gitSync, line = (name, r) => r ? `<p class="small">${name}：<a href="#" data-act="openSync" data-to="${name === '网站' ? 'site' : 'repo'}">${esc(r.url.replace('https://', ''))}</a> · ${r.files} 个文件，上次更新 ${r.changed} 个${r.removed ? `，删除 ${r.removed} 个` : ''}</p>${(r.skipped || []).slice(0, 5).map(x => `<p class="small muted">未覆盖：${esc(x)}</p>`).join('')}` : '';
   return `<div class="syncbox"><div class="row spread"><b>科研项目自动同步</b><label class="small"><input type="checkbox" data-act="syncOnOff" ${g.on ? 'checked' : ''}> 开启</label></div>
-    <p class="small muted">把平台程序、角色配置、说明文档、项目说明、代码、典型区域图表、运行记录和审核意见同步到科研代码库，并更新网站的研究项目页。<b>两处都是公开的。</b>原始数据和其他文件不上传。</p>
-    ${g.error ? `<p class="small" style="color:var(--bad)">⚠ ${esc(g.error)}</p>` : ''}<p class="small">${g.running ? '⏳ 正在同步…' : g.last_ok ? '✅ 上次成功：' + esc(g.last_ok.slice(5, 16).replace('T', ' ')) : '还没有同步过'}</p>${line('代码库', g.repo)}${line('网站', g.site)}
+    <p class="small muted">把平台程序、角色配置、说明文档、项目说明、代码、典型区域图表、运行记录和审核意见同步到科研代码库，并更新网站的中英文研究项目页（英文由 AI 翻译）。<b>两处都是公开的。</b>原始数据和其他文件不上传。</p>
+    ${g.error ? `<p class="small" style="color:var(--bad)">⚠ ${esc(g.error)}</p>` : ''}<p class="small">${g.running ? '⏳ 正在同步…' : g.last_ok ? '✅ 上次成功：' + esc(g.last_ok.slice(5, 16).replace('T', ' ')) : '还没有同步过'}</p>${(g.notes || []).map(x => `<p class="small muted">${esc(x)}</p>`).join('')}${line('代码库', g.repo)}${line('网站', g.site)}
     <button data-act="gitSync" ${g.ready && !g.running ? '' : 'disabled'}>立即同步</button></div>`;
 }
 
