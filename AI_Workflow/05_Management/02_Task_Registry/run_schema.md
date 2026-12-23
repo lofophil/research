@@ -1,5 +1,7 @@
 # 运行记录格式（AI Workflow 4）
 
+> 科研论文的记录在 `06_AI_Paper/runs/<编号>.json`，带有 `flow: paper`。它没有 `cursor`；每一步各有状态（另有 `revise` 要求修改、`blocked` 问你、`need` 等账号），`hold` 是等待额度或网站的时间，`parts` 是分开处理的数据组，`legacy` 是接管旧任务时沿用的文件。转入 AI Paper 的旧记录移到 `runs/moved/`。
+
 每次运行一个 JSON 文件：`05_Management/02_Task_Registry/runs/<运行编号>.json`，由引擎 `pipeline.py` 加锁读写（`.lock` 为短锁，`.runner` 为执行进程锁）。请不要手改；需要干预时用工作台或 `pipeline.py` 命令。
 
 | 字段 | 含义 |

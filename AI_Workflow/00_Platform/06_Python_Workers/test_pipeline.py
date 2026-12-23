@@ -9,6 +9,10 @@ REAL_ROOT = HERE.parents[1]
 TMP = Path(tempfile.mkdtemp(prefix='aiwf_test_'))
 (TMP / '00_Platform/07_System_Configuration').mkdir(parents=True)
 shutil.copy(REAL_ROOT / '00_Platform/07_System_Configuration/agents.json', TMP / '00_Platform/07_System_Configuration/agents.json')
+(TMP / '06_AI_Paper/config').mkdir(parents=True)
+shutil.copy(REAL_ROOT / '06_AI_Paper/config/paper.json', TMP / '06_AI_Paper/config/paper.json')
+(TMP / '07_AI_App/config').mkdir(parents=True)
+shutil.copy(REAL_ROOT / '07_AI_App/config/app.json', TMP / '07_AI_App/config/app.json')
 os.environ['AIWF_ROOT'] = str(TMP)
 os.environ['AIWF_NOSPAWN'] = '1'
 os.environ['AIWF_NOSYNC'] = '1'

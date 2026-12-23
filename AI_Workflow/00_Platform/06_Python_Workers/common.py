@@ -13,9 +13,14 @@ RUNS = REGISTRY / 'runs'
 PROJECTS = REGISTRY / 'projects.json'
 SETTINGS = REGISTRY / 'settings.json'
 LOGS = ROOT / '05_Management/07_System_Logs'
+PAPER = ROOT / '06_AI_Paper'  # the research flow has its own engine, roles and run records
+PAPER_RUNS = PAPER / 'runs'
+APP = ROOT / '07_AI_App'  # so has the software flow
+APP_RUNS = APP / 'runs'
+OWN = ('paper', 'app')  # value of run['flow'] for runs that do not belong to this platform's own scheduler
 USAGE = ROOT / '05_Management/03_Resource_Scheduling/usage.jsonl'
 LINES = ('R', 'S', 'E')
-DEFAULT_SETTINGS = {'claude': True, 'codex': True, 'switch': True, 'role_notes': {}, 'role_provider': {}, 'role_cross': {}, 'data_accounts': [], 'research_repo': '', 'github_sync': True, 'effort': ''}
+DEFAULT_SETTINGS = {'claude': True, 'codex': True, 'switch': True, 'role_notes': {}, 'role_provider': {}, 'role_cross': {}, 'data_accounts': [], 'research_repo': '', 'github_sync': True, 'software_sync': True, 'effort': ''}
 SEED_PROJECTS = {
     'R': [('01_Remote_Sensing_Comparison', '遥感影像对比'), ('02_Soil_Erosion', '土壤侵蚀'),
           ('03_Ecological_Assessment', '生态评估'), ('04_Mineral_Exploration', '矿产勘查')],
@@ -72,10 +77,15 @@ def write_json(path, data):
 
 
 def read_json(path, default=None):
-    try:
-        return json.loads(Path(path).read_text(encoding='utf-8-sig'))
-    except FileNotFoundError:
-        return copy.deepcopy(default)
+    for n in range(40):
+        try:
+            return json.loads(Path(path).read_text(encoding='utf-8-sig'))
+        except FileNotFoundError:
+            return copy.deepcopy(default)
+        except PermissionError:  # another thread or process is replacing the file at this moment
+            if n == 39:
+                raise
+            time.sleep(0.05)
 
 
 @contextlib.contextmanager
@@ -266,7 +276,9 @@ def save_settings(change):
 def run_path(run_id):
     if not re.fullmatch(r'[RSE]-\d{8}-\d{6}(-\d+)?', run_id or ''):
         raise ValueError('运行编号无效')
-    return RUNS / (run_id + '.json')
+    folder = dict(R=PAPER_RUNS, S=APP_RUNS).get(run_id[0])
+    mine = folder / (run_id + '.json') if folder else None
+    return mine if mine and mine.exists() else RUNS / (run_id + '.json')
 
 
 _ids = {}
@@ -282,6 +294,8 @@ def step_ids(line):
 
 def adopt(s):
     """A run started before a flow change gets the new steps; ones it has already passed are marked as not used."""
+    if s.get('flow') in OWN:
+        return s
     ids = step_ids(s['line'])
     if s.get('order') == ids or not s.get('order'):
         return s
@@ -311,10 +325,79 @@ def edit_run(run_id):
         write_json(path, data)
 
 
-def list_runs():
+def paper():
+    """Roles, steps and limits of AI Paper."""
+    return json.loads((PAPER / 'config/paper.json').read_text(encoding='utf-8'))
+
+
+def paper_steps(s, cfg=None):
+    """Steps of an AI Paper run. Data sources that can be processed independently get a step each."""
+    out = []
+    for x in (cfg or paper())['steps']:
+        x = copy.deepcopy(x)
+        if x['id'] == 'data':
+            for p in s.get('parts') or []:
+                here = '{run}/' + p['id']
+                out.append(dict(id='data-' + p['id'], phase=x['phase'], kind='work', role=x['role'], title='数据处理：' + p['title'], needs=['plan', 'sources'], part=p['id'], minutes=x.get('minutes', 40),
+                                task=f'只处理这一组数据：{"、".join(p["paths"])}。要做的事：{p["todo"]}\n完成质检和预处理，不改动原始文件。其他组由别人同时处理，不要碰它们的目录；统一网格和样本划分由后面的「{x["title"]}」完成。'
+                                     '说明文件写清：来源、版本、时段、网格、单位、NoData、缺失情况、处理方法、输出文件和已知问题。',
+                                outputs=[dict(path=f'08_Results/{{run}}/data/parts/{p["id"]}.md', kind='md', min=300), dict(path='02_Processed_Data/' + here, kind='dir', min=1),
+                                         dict(path='04_Code/{run}/data/' + p['id'], kind='dir', pattern='*.py', min=1)]))
+                x['needs'].append('data-' + p['id'])
+        out.append(x)
+    for i, x in enumerate(out):
+        x.update(index=i, inputs=x.get('needs', []))
+        for k, v in (('outputs', []), ('reviews', []), ('rework', []), ('task', '')):
+            x.setdefault(k, v)
+    return out
+
+
+def app():
+    """Roles, steps and limits of AI App."""
+    return json.loads((APP / 'config/app.json').read_text(encoding='utf-8'))
+
+
+def app_steps(s, cfg=None):
+    """Steps of an AI App run. New software has no code to copy, a small change has no design, and modules that Phil approved
+    with the plan get a step each before the developer puts them together."""
+    size, out = s.get('size') or '', []
+    drop = {'copy'} if size not in ('upgrade', 'small') else set()
+    if size == 'small':
+        drop.add('design')
+    for x in (cfg or app())['steps']:
+        if x['id'] in drop:
+            continue
+        x = copy.deepcopy(x)
+        x['needs'] = [n for n in x.get('needs', []) if n not in drop]
+        if x['id'] == 'develop' and s.get('modules'):
+            first, apart = list(x['needs']), []
+            for m in s['modules']:
+                sid, folder = 'develop-' + m['id'], '04_Code/{run}'
+                before = [] if m.get('parallel') else list(apart)
+                out.append(dict(id=sid, phase=x['phase'], kind='work', role=x['role'], title='开发：' + m['title'], needs=first + before, part=m['id'], minutes=x.get('minutes', 60),
+                                task=f'这个软件分模块开发，你只写「{m["title"]}」：{m["todo"]}\n只新建或修改这些文件（相对 04_Code/{{run}}/ 下的代码文件夹）：{"、".join(m["files"])}。'
+                                     '其他模块可能由别人同时编写，不要碰它们的文件，也不要写解决方案文件和 build.json；接口以技术设计为准。写好本模块的单元测试。整个软件的合并、编译和 build.json 由后面的「开发」完成。',
+                                outputs=[dict(path=folder, kind='dir', min=1, check='code')]))
+                apart.append(sid)
+            x['needs'] += apart
+            x['task'] = '各模块已经写好。把它们合并成完整的软件，解决接口不一致，补齐还没写的部分和整体测试。\n' + x['task']
+        out.append(x)
+    for i, x in enumerate(out):
+        x.update(index=i, inputs=x.get('needs', []))
+        for k, v in (('outputs', []), ('reviews', []), ('rework', []), ('task', '')):
+            x.setdefault(k, v)
+    return out
+
+
+def steps_of(s):
+    return paper_steps(s) if s.get('flow') == 'paper' else app_steps(s) if s.get('flow') == 'app' else expand(s['line'])
+
+
+def list_runs(papers=False):
+    """Runs of this platform; with papers=True also the ones of AI Paper and AI App."""
     RUNS.mkdir(parents=True, exist_ok=True)
     out = []
-    for p in sorted(RUNS.glob('*.json'), reverse=True):
+    for p in sorted([*RUNS.glob('*.json'), *(PAPER_RUNS.glob('*.json') if papers else []), *(APP_RUNS.glob('*.json') if papers else [])], key=lambda p: p.name, reverse=True):
         try:
             out.append(adopt(json.loads(p.read_text(encoding='utf-8'))))
         except (ValueError, OSError):

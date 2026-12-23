@@ -1,6 +1,6 @@
 {
   "schema": "ai-workflow-agents/4",
-  "version": "4.9.0",
+  "version": "4.12.0",
   "date": "2026-12-22",
   "owner": "Phil",
   "principle": "Phil 只提出问题与产品目标（H1 方向确认）并验收最终成品、选择发布渠道（H2）。其余步骤由 AI 角色按流水线自主完成；每个角色的模型和交叉验证方式由 Phil 在工作台「角色团队」选择；未改动时使用默认分工，其中 Codex 完成的产物都由 Claude Code 复核。",
@@ -2336,6 +2336,15 @@
       "R": "research/",
       "S": "tools/",
       "E": "courses/"
+    },
+    "app": {
+      "note": "AI App：源代码和下载放在 repo，网页放在 OzAtlas 的 tools/",
+      "repo": "lofophil/software",
+      "channels": ["github", "release", "website"],
+      "channel_names": {"github": "GitHub 软件代码库", "release": "GitHub Release 安装包"},
+      "adopt": {"subtitle-display": {
+        "note": "网站上手工制作的页面。只有从这份源代码升级的软件，经 Phil 在 H2 批准后才能更新它",
+        "source": "02_Software/02_Subtitle/04_Code/SunflowerSubtitle"}}
     },
     "software_release_repo": "ozatlas/ozatlas.github.io",
     "research_repo": null,

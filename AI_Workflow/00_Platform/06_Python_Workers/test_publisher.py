@@ -7,7 +7,6 @@ import test_pipeline as tp
 from test_pipeline import common, pipeline, FakeAgent
 import publisher, keys, os
 
-os.environ.pop('AIWF_PUBLISH_DRYRUN', None)
 
 
 class Remote:

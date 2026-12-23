@@ -75,8 +75,7 @@ def notify(run_id, kind='update'):
         pass
     try:  # the daily update of repository and website, in case neither n8n nor the workbench has started it yet
         import gitsync
-        if gitsync.ready() and gitsync.due():
-            gitsync.trigger()
+        gitsync.kick()
     except Exception:
         pass
 

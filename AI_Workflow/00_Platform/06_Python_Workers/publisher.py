@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit, quote
-from common import ROOT, registry, settings, load_run, edit_run, list_runs, projects, product_dir, now, safe, sha, read_json, file_lock, RUNS, REGISTRY
+from common import ROOT, registry, settings, load_run, edit_run, list_runs, projects, product_dir, OWN, now, safe, sha, read_json, file_lock, RUNS, REGISTRY
 import keys
 
 PLATFORM = {'youtube': 'youtube', 'x': 'twitter', 'facebook': 'facebook', 'instagram': 'instagram', 'tiktok': 'tiktok'}
@@ -31,6 +31,42 @@ def github_key(repo):
     return 'github' if repo.split('/')[0].lower() == registry()['publishing']['site_repo'].split('/')[0].lower() else 'research'
 
 
+def app_publishing():
+    """Where AI App publishes software: source and downloads in Phil's software repository, pages on the website."""
+    pub = registry()['publishing']
+    return dict(pub['app'], site=pub['site'])
+
+
+def places(s):
+    """(channels, their names) for this run."""
+    pub = registry()['publishing']
+    return (pub['app']['channels'], {**pub['channel_names'], **pub['app']['channel_names']}) if s.get('flow') == 'app' else (pub['channels'][s['line']], pub['channel_names'])
+
+
+def software_before(s, slug=None):
+    """Published runs of the same software: an upgrade is a run of its own but keeps the folder and the page."""
+    out = []
+    for r in list_runs(True):
+        if r.get('flow') == 'app' and r['id'] != s['id'] and r['status'] == 'ACCEPTED':
+            mine = {c['prefix'].rstrip('/').split('/')[-1] for ch, c in online(r).items() if c.get('prefix')}
+            source = str((s.get('source') or {}).get('from') or '')
+            if slug in mine or slug is None and mine and f'/04_Code/{r["id"]}/' in source + '/':
+                out.append((r, next(iter(mine))))
+    return out
+
+
+def software_slug(s):
+    """The public name this software already has, or None."""
+    c = next((c for c in online(s).values() if c.get('prefix')), None)
+    return c['prefix'].rstrip('/').split('/')[-1] if c else next((slug for _, slug in software_before(s)), None) or adopted(s)
+
+
+def adopted(s):
+    """The name of a page made by hand on the website that this software continues (agents.json → publishing.app.adopt), or None."""
+    source = str((s.get('source') or {}).get('from') or '')
+    return next((slug for slug, a in (registry()['publishing']['app'].get('adopt') or {}).items() if source and a['source'] == source), None)
+
+
 class Unknown(ValueError):
     """The request may have reached the platform. Never resend automatically."""
 
@@ -47,6 +83,8 @@ def dry():
 # ---------------------------------------------------------------- HTTP (replaceable in tests)
 
 def _transport(method, url, body, data, headers):
+    if ROOT != Path(__file__).resolve().parents[2]:  # a test or demonstration folder never reaches the real accounts, whatever else is set
+        raise RuntimeError('测试环境不能连接真实平台')
     import requests
     with requests.Session() as c:
         c.trust_env = False
@@ -120,7 +158,13 @@ def _scan(p):
 def online(s):
     """Channels that are public now. While a revision is being made this is still the earlier version."""
     plan = s.get('publish') or next((r['publish'] for r in reversed(s.get('revisions') or []) if r.get('publish')), None) or {}
-    return {ch: c for ch, c in plan.get('channels', {}).items() if c['state'] in ('SCHEDULED', 'SUBMITTED', 'ONLINE')}
+    out = {}
+    for ch, c in plan.get('channels', {}).items():
+        if c['state'] in ('PENDING', 'FAILED'):  # the new version is not public yet, the earlier one still is
+            c = next((o for r in reversed(s.get('revisions') or []) if (o := ((r.get('publish') or {}).get('channels') or {}).get(ch)) and o['state'] not in ('PENDING', 'FAILED')), c)
+        if c['state'] in ('SCHEDULED', 'SUBMITTED', 'ONLINE'):
+            out[ch] = c
+    return out
 
 
 def site_path(prefix, dest):
@@ -170,9 +214,10 @@ def preview(s):
     slug = str(man.get('slug', ''))
     live, version = online(s) if s.get('revisions') else {}, len(s.get('revisions') or []) + 1
     own = [f'{d}/{run}/' for d in PUBLIC_DIRS]
-    result = {}
-    for ch in pub['channels'][line]:
-        item = dict(name=pub['channel_names'][ch], files=[], posts=[], problem=None)
+    result, app = {}, s.get('flow') == 'app'
+    channels, names = places(s)
+    for ch in channels:
+        item = dict(name=names[ch], files=[], posts=[], problem=None)
         try:
             if ch in SOCIAL:
                 need(ch not in live, '已经发布过。平台不支持替换视频，需要更正时请在平台上处理')
@@ -194,7 +239,33 @@ def preview(s):
                     old = (live[ch].get('prefix') or '').rstrip('/').split('/')[-1]
                     need(ch == 'release' or slug == old, f'修订时 manifest.json 的 slug 必须保持 {old}')
                     item['replaces'] = ch != 'release'
-                if ch == 'github':
+                if app and ch != 'release' and (before := software_before(s, slug)):
+                    item.update(replaces=True, supersedes=[r['id'] for r, _ in before])
+                elif app and ch not in live:
+                    mine = adopted(s)
+                    need(not mine or slug == mine, f'这个软件在网站上已有页面，manifest.json 的 slug 必须写 {mine}')
+                    need(slug == mine or slug not in (pub['app'].get('adopt') or {}), f'slug「{slug}」属于网站上的另一个软件，请换一个')
+                    if mine and ch == 'website':
+                        item.update(replaces=True, adopt=True)
+                if app and ch == 'github':
+                    folder = f'08_Results/{run}/public/'
+                    rels = _expand(s, [folder], [folder])
+                    for name in ('README.md', 'README.zh-CN.md', 'CHANGELOG.md', 'LICENSE'):
+                        need(folder + name in rels, f'公开的源代码缺少 {name}')
+                    item.update(repo=pub['app']['repo'], prefix=slug + '/', url=f'https://github.com/{pub["app"]["repo"]}/tree/HEAD/{slug}')
+                    pairs = [(r, r[len(folder):]) for r in rels]
+                elif app and ch == 'release':
+                    rels = _expand(s, [f'08_Results/{run}/release/'], own)
+                    need(all(r.endswith(('.zip', '.exe', '/SHA256SUMS.txt')) for r in rels), 'release 文件夹中有不应发布的文件')
+                    need(any(r.endswith('.zip') for r in rels), '缺少便携版 zip')
+                    repo_, ver = pub['app']['repo'], _card(man, line)['version']
+                    tag = f'{slug}-v{ver}'
+                    used = [c['tag'] for r in [s, *(r for r, _ in software_before(s, slug))] for p in [r.get('publish'), *(v.get('publish') for v in r.get('revisions') or [])] for k, c in ((p or {}).get('channels') or {}).items()
+                            if k == 'release' and c['state'] in ('ONLINE', 'SUBMITTED', 'UNKNOWN')]
+                    need(tag not in used, f'版本 {ver} 已经发布过。改动后请提高版本号')
+                    item.update(repo=repo_, tag=tag, title=f'{str(man.get("title_en") or slug)[:100]} {ver}', url=f'https://github.com/{repo_}/releases/tag/{tag}')
+                    pairs = [(r, r.split('/')[-1]) for r in rels]
+                elif ch == 'github':
                     need(repo, '尚未设置科研代码库（模型与环境 → 发布账号）')
                     rels = _expand(s, man.get('repo_files', []), own)
                     item.update(repo=repo, prefix=slug + '/', url=f'https://github.com/{repo}/tree/HEAD/{slug}')
@@ -211,6 +282,7 @@ def preview(s):
                     item.update(repo=pub['site_repo'], prefix=prefix, url=pub['site'] + prefix, card=_card(man, line))
                     pairs = [(r, r[len(folder):]) for r in rels]
                     _links(prefix, pairs, ROOT / s['project'])
+                    need(not app or slug not in (pub['app'].get('adopt') or {}) or 'icon.png' in [d for _, d in pairs], 'publish/site 缺少 icon.png，网站的工具列表要用它')
                 else:
                     rels = [r for r in _expand(s, [f'08_Results/{run}/release/'], own) if r.endswith(('.zip', 'SHA256SUMS.txt'))]
                     need(any(r.endswith('.zip') for r in rels), '缺少软件 zip')
@@ -236,7 +308,7 @@ def preview(s):
 def site_problems(s):
     """What B06 has to correct itself, before anything reaches Phil."""
     items = preview(s)
-    mine = [items[c]['problem'] for c in ('website', 'github') if c in items and items[c]['problem']]
+    mine = [items[c]['problem'] for c in ('website', 'github') + (('release',) if s.get('flow') == 'app' else ()) if c in items and items[c]['problem']]
     return [f'发布内容：{p}' for p in dict.fromkeys(mine) if '尚未设置科研代码库' not in p]
 
 
@@ -257,7 +329,7 @@ def selection(s, q):
     """Turn Phil's H2 choices into a frozen publishing plan, or raise with the first problem."""
     pub = registry()['publishing']
     chosen = list(dict.fromkeys(q.get('channels') or []))
-    need(chosen and set(chosen) <= set(pub['channels'][s['line']]), '发布渠道无效')
+    need(chosen and set(chosen) <= set(places(s)[0]), '发布渠道无效')
     items = preview(s)
     for ch in chosen:
         need(not items[ch]['problem'], f'{items[ch]["name"]}：{items[ch]["problem"]}')
@@ -374,16 +446,19 @@ def _commit_files(repo, branch, folders, files, message, marker):
     listing = call('github', 'GET', gh(f'{repo}/git/trees/{base}?recursive=1'))
     need(not listing.get('truncated'), f'{repo} 文件太多，无法核对')
     there = {x['path']: x['sha'] for x in listing['tree'] if x['type'] == 'blob' and x['path'].startswith(tuple(folders))}
-    mark = folders[0] + 'aiwf.json'
+    mark, take = folders[0] + 'aiwf.json', marker.pop('adopt', False)
     marker = dict(marker, files={p: blob_sha(d) for p, d in files.items()})
     old = {}
-    if there:
+    if there and take and mark not in there:  # Phil approved replacing this page made by hand; it stays in the history of the repository
+        old = there
+    elif there:
         found = json.loads(base64.b64decode(call('github', 'GET', gh(f'{repo}/git/blobs/{there[mark]}'))['content'])) if mark in there else {}
-        need(found.get('run') == marker['run'] and found.get('version', 1) <= marker['version'], f'{repo} 中已存在 {folders[0]}，不会覆盖')
+        later = found.get('run') in (marker.get('supersedes') or [])  # an earlier version of the same software, made in another run
+        need(later or found.get('run') == marker['run'] and found.get('version', 1) <= marker['version'], f'{repo} 中已存在 {folders[0]}，不会覆盖')
         old = found.get('files') or {}
-        if old == marker['files'] and found.get('version') == marker['version']:
+        if old == marker['files'] and found.get('version') == marker['version'] and not later:
             return dict(commit=None, already=True)
-        need(found.get('version', 1) < marker['version'], f'{repo} 中已存在 {folders[0]}，不会覆盖')
+        need(later or found.get('version', 1) < marker['version'], f'{repo} 中已存在 {folders[0]}，不会覆盖')
         touched = [p for p in {*there, *old} - {mark} if there.get(p) != old.get(p)]
         need(not touched, f'{sorted(touched)[0] if touched else ""} 已在 GitHub 上改动，未覆盖')
     tree = [dict(path=p, mode='100644', type='blob', sha=None) for p in old if p not in files]
@@ -408,7 +483,7 @@ def send_files(s, ch, c, save):
         files[site_path(c['prefix'], f['dest']) if site else c['prefix'] + f['dest']] = data
     version = len(s.get('revisions') or []) + 1
     r = commit_files(c['repo'], registry()['publishing']['site_branch'] if site else None, [c['prefix']] + (['zh/' + c['prefix']] if site else []), files,
-                     f'{"Publish" if version == 1 else "Revise"} {c["prefix"].rstrip("/")} ({s["id"]}{f" v{version}" if version > 1 else ""})', dict(run=s['id'], version=version))
+                     f'{"Publish" if version == 1 else "Revise"} {c["prefix"].rstrip("/")} ({s["id"]}{f" v{version}" if version > 1 else ""})', dict(run=s['id'], version=version, **{k: c[k] for k in ('supersedes', 'adopt') if c.get(k)}))
     c.update(commit=r['commit'] or c.get('commit'), state='SUBMITTED' if site else 'ONLINE')
 
 
@@ -427,7 +502,8 @@ def send_release(s, ch, c, save):
         call('github', 'POST', gh(f'{repo}/releases/{rel["id"]}/assets?name={quote(f["dest"])}', 'uploads'), data=frozen(s, f), content='application/octet-stream')
     if rel.get('draft', True):
         call('github', 'PATCH', gh(f'{repo}/releases/{rel["id"]}'), dict(draft=False))
-    z = next(f['dest'] for f in c['files'] if f['dest'].endswith('.zip'))
+    names = [f['dest'] for f in c['files']]
+    z = next(n for end in (('.exe', '.zip') if s.get('flow') == 'app' else ('.zip',)) for n in sorted(names, key=lambda n: ('x86' in n.lower(), n)) if n.endswith(end))
     c.update(state='ONLINE', download=f'https://github.com/{repo}/releases/download/{tag}/{quote(z)}')
 
 
@@ -488,10 +564,13 @@ def reschedule(run_id, start, interval_hours):
 
 # ---------------------------------------------------------------- follow-up
 
-def sync_metrics():
-    """Daily job: confirm what is really online and read the numbers the platforms return. Missing stays missing."""
-    report = {}
-    for s in list_runs():
+def sync_metrics(papers=False):
+    """Daily job: confirm what is really online and read the numbers the platforms return. Missing stays missing.
+    papers: False = runs of the old workbench, True = AI Paper, 'app' = AI App."""
+    report, own = {}, 'paper' if papers is True else papers or None
+    for s in (list_runs(True) if papers else list_runs()):
+        if own != (s.get('flow') if s.get('flow') in OWN else None):
+            continue
         plan = s.get('publish')
         if not plan or s['status'] != 'ACCEPTED':
             continue
@@ -514,7 +593,7 @@ def sync_metrics():
                         c['state'] = 'ONLINE'
                 elif ch == 'release':
                     r = call('github', 'GET', gh(f'{c["repo"]}/releases/{c["release"]}'))
-                    row['downloads'] = sum(a['download_count'] for a in r.get('assets', []) if a['name'].endswith('.zip'))
+                    row['downloads'] = sum(a['download_count'] for a in r.get('assets', []) if a['name'].endswith(('.zip', '.exe') if own == 'app' else '.zip'))
                 elif ch == 'website':
                     status, _ = TRANSPORT('GET', c['url'], None, None, {'User-Agent': 'AI-Workflow/4'})
                     c['state'] = 'ONLINE' if status == 200 else c['state']
@@ -534,7 +613,7 @@ def sync_metrics():
             live['publish'] = plan
         report[s['id']] = dict(day=age, errors=errors)
         due = [d for d in registry()['publishing']['limits']['checkpoints_days'] if d <= age and str(d) not in plan.get('checkpoints', {})]
-        if due and not dry():
+        if due and not dry() and not papers:
             import pipeline
             report[s['id']]['review'] = pipeline.checkpoint_review(s['id'], due[-1])
     return report
@@ -557,7 +636,7 @@ def connections():
             out['social'].update(ok=False, error=str(e)[:300])
     if out['github']['bound']:
         out['github']['repos'] = {}
-        for repo in dict.fromkeys(filter(None, [settings().get('research_repo') or pub['research_repo'], pub['site_repo'], pub['software_release_repo']])):
+        for repo in dict.fromkeys(filter(None, [settings().get('research_repo') or pub['research_repo'], pub['site_repo'], pub['software_release_repo'], pub['app']['repo']])):
             try:
                 r = call('github', 'GET', gh(repo))
                 out['github']['repos'][repo] = '可写入' if (r.get('permissions') or {}).get('push') else '没有写入权限'

@@ -6,7 +6,7 @@
 
 | 项目 | 分类 | 进度 |
 |---|---|---|
-| [MODIS 停止更新后 NSW 月度 C 因子的延续](projects/05_C_Factor/README.md) | C Factor 延续性分析 | 进行中，已完成 8/23 步 |
+| [MODIS 停止更新后 NSW 月度 C 因子的延续](projects/05_C_Factor/README.md) | C Factor 延续性分析 | 进行中，已完成 15/20 步 |
 
 网页版：https://ozatlas.github.io/zh/research/
 
@@ -14,7 +14,7 @@
 
 | 目录 | 内容 |
 |---|---|
-| `projects/<项目>/README.md` | 项目说明，由立项书和研究方向书合并 |
+| `projects/<项目>/README.md` | 项目说明，由研究方案整理 |
 | `projects/<项目>/code/` | 项目代码 |
 | `projects/<项目>/figures/` | 典型区域图表 |
 | `projects/<项目>/records/` | 运行记录和审核意见 |

@@ -1,14 +1,17 @@
-"""Mirror the research work to Phil's GitHub repository and to the OzAtlas website.
+"""The two daily updates. They share the time and the way of uploading, nothing else (Phil, 2026-12-23):
+
+paper  AI Paper: research repository and the Research pages of the website. Never software.
+app    AI App: approved software (software repository, downloads, its pages) and the lists of the Tools section. Never research.
 
 Repository: platform programs, role settings and documents; per research project one merged description, its code, a few
 typical regional figures, and the run records with Phil's review opinions. Website: the project pages in Chinese and,
-translated by the website role (B06), in English; and the lists of products that Phil published at H2 (papers, software,
-courses). Nothing else. Everything is updated once a day (agents.json: publishing.sync.hour) or when Phil asks for it.
+translated by the web editor of AI Paper (R7), in English; and the papers that Phil published at H2. The Tools section lists the
+software and courses that Phil published at H2. Nothing else. Everything is updated once a day (agents.json: publishing.sync.hour) or when Phil asks for it.
 
 Both places are public, so a file that looks like it holds a key stops the whole sync. Every sync is one normal commit
 (history is never rewritten). A file that Phil edited or deleted on GitHub is left alone and reported.
 
-    python gitsync.py run               # sync now
+    python gitsync.py run [paper|app]   # sync now, without a name both
     python gitsync.py preview <folder>  # write exactly what would be uploaded, send nothing
 """
 import sys, os, re, json, base64, hashlib, html, subprocess, time
@@ -16,24 +19,28 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from datetime import datetime, timedelta
 from urllib.parse import quote
-from common import ROOT, LOGS, REGISTRY, append_usage, usage_summary, role_choice, registry, settings, projects, list_runs, load_run, expand, read_json, write_json, now, safe, file_lock, path_of, roles
+from common import ROOT, LOGS, REGISTRY, append_usage, usage_summary, role_choice, registry, settings, projects, list_runs, load_run, expand, read_json, write_json, now, safe, file_lock, path_of, roles, paper, steps_of
 import publisher, keys
 
 STATUS = LOGS / 'github_sync.json'
+APP_STATUS = LOGS / 'software_sync.json'
+PARTS = dict(paper=(STATUS, 'github_sync'), app=(APP_STATUS, 'software_sync'))  # part: (result of the last update, setting that turns it on)
 EN = REGISTRY / 'sync/en'  # English versions of the project descriptions
 STATE = 'sync-state.json'  # in both repositories: path -> blob sha of the last sync
 TOP = 'AI_Workflow/'
 CODE = ('.py', '.r', '.ipynb', '.js', '.sh', '.ps1', '.toml', '.yml', '.yaml', '.txt', '.md')
 EMAIL = re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+')
 HOME = re.compile(r'[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s"\'`]+')
-PLATFORM = ('AI_Studio.md', 'Readme.md', '工作台使用说明.md', 'AI_Workflow.cmd',
+PLATFORM = ('AI_Studio.md', 'Readme.md', '工作台使用说明.md', 'AI_Workflow.cmd', 'AI_Paper.cmd',
             '00_Platform/01_Paperclip/package.json', '00_Platform/02_n8n/package.json', '00_Platform/02_n8n/workflows/*.json',
             '00_Platform/04_Claude_Configuration/*.json', '00_Platform/05_Codex_Configuration/*.json', '00_Platform/06_Python_Workers/*.py',
             '00_Platform/07_System_Configuration/*.ps1', '00_Platform/07_System_Configuration/*.py',
             '00_Platform/07_System_Configuration/agents.json', '00_Platform/07_System_Configuration/Directory_List.txt',
             *('00_Platform/07_System_Configuration/Desktop/' + x for x in ('*.js', '*.css', '*.html', '*.cs', '*.ps1', '*.png', '*.ico', 'LICENSE.txt')),
-            '0[123]_*/00_Management/01_Agent_Roles/*.md', '0[123]_*/00_Management/02_Workflows/*.json',
-            '05_Management/01_Agent_Registry/agents.yaml', '05_Management/01_Agent_Registry/roles/*.md',
+            '0[13]_*/00_Management/01_Agent_Roles/*.md', '0[13]_*/00_Management/02_Workflows/*.json',
+            '05_Management/01_Agent_Registry/agents.yaml', '05_Management/01_Agent_Registry/roles/[!S]*.md',
+            '06_AI_Paper/*.md', '06_AI_Paper/*.cmd', '06_AI_Paper/config/*.json', '06_AI_Paper/engine/*.py',
+            *('06_AI_Paper/app/' + x for x in ('*.js', '*.css', '*.html', '*.cs', '*.ps1')),
             '05_Management/02_Task_Registry/run_schema.md', '05_Management/04_Quality_Standards/*.md', '05_Management/05_Permission_Policies/*.md')
 STATUS_TEXT = {'QUEUED': '排队中', 'RUNNING': '进行中', 'WAITING_H1': '等待方向确认', 'WAITING_H2': '等待成品验收', 'PAUSED': '已暂停',
                'BLOCKED': '等待处理', 'ACCEPTED': '已验收'}
@@ -58,6 +65,12 @@ def tidy(text):
 def _doc(s, step):
     out = next((o for st in expand('R') if st['id'] == step for o in st['outputs'] if o['path'].endswith('.md')), None)
     p = out and safe(ROOT / s['project'] / path_of(out['path'], s['id']))
+    return p.read_text(encoding='utf-8-sig', errors='replace').replace('\r\n', '\n').strip() if p and p.is_file() else ''
+
+
+def _plan(s):
+    """AI Paper writes one research plan instead of a proposal and a direction document."""
+    p = safe(ROOT / s['project'] / '00_Requirements' / s['id'] / 'plan.md') if s.get('flow') == 'paper' else None
     return p.read_text(encoding='utf-8-sig', errors='replace').replace('\r\n', '\n').strip() if p and p.is_file() else ''
 
 
@@ -94,6 +107,12 @@ def _new_only(body, known, limit=0.62):
 
 def merged(s):
     """One project description from the proposal and the direction document: (title, markdown body)."""
+    plan = _plan(s)
+    if plan:
+        title, body = re.match(r'(?:# (.+)\n)?([\s\S]*)', plan).groups()
+        note = (s.get('gates', {}).get('H1') or {}).get('note') or ''
+        body = body.strip() + (f'\n\n## {len(re.findall(r"^## ", body, re.M)) + 1} 方案批准意见\n\n{note}' if note else '')
+        return re.sub(r'^研究方案[:：]\s*', '', title or s['project_name']).strip(), tidy(body)
     brief, direction = _doc(s, 'brief'), _doc(s, 'direction')
     (bt, b), (dt, d) = _sections(brief), _sections(direction)
     if not (direction and brief) or not {'1', '2', '3', '4', '5'} <= set(b) & set(d):  # unusual layout: keep both in full
@@ -107,10 +126,10 @@ def merged(s):
 
 
 def figures(s):
-    """Typical regional figures: region_*.png chosen by R05, else names that sound like maps."""
+    """Typical regional figures: region_*.png chosen by the analyst, else names that sound like maps."""
     lim = registry()['publishing']['sync']
     base = safe(ROOT / s['project'] / '05_Images' / s['id'] / 'figures')
-    ready = s['steps'].get('analysis', {}).get('status') == 'done'
+    ready = s['steps'].get('experiment' if s.get('flow') == 'paper' else 'analysis', {}).get('status') == 'done'
     found = [p for p in sorted(base.glob('*.png')) if p.stat().st_size <= lim['figure_mb'] * 1e6] if ready and base.is_dir() else []
     chosen = [p for p in found if p.name.lower().startswith('region_')] or \
         [p for p in found if re.search(r'map|region|spatial|area|nsw|分布|区域', p.stem, re.I)] or found[:2]
@@ -135,7 +154,7 @@ def _cell(t):
 
 def record(s):
     """Run record with Phil's review opinions, as Markdown."""
-    name = roles()
+    name = {r['id']: r for r in paper()['roles']} if s.get('flow') == 'paper' else roles()
     u = s.get('usage', {})
     out = [f'# 运行记录 {s["id"]}', '', f'**项目**：{s["project_name"]}  ', f'**开始**：{_when(s["created"])}  ', f'**状态**：{STATUS_TEXT.get(s["status"], s["status"])}  ',
            f'**AI 调用**：{u.get("calls", 0)} 次（Claude Code {u.get("claude", 0)}，Codex {u.get("codex", 0)}），约 {round(u.get("seconds", 0) / 60)} 分钟', '', '## 审核意见', '']
@@ -143,11 +162,11 @@ def record(s):
         out += ['还没有审核意见。', '']
     for n, d in enumerate(s.get('decisions', []), 1):
         gate = {'H1': 'H1 方向确认', 'H2': 'H2 成品验收'}.get(d['gate'], d['gate'])
-        out += [f'### {n}. {gate} · {dict(approve="批准", revise="修订成品", answer="答复").get(d["action"], "退回修改")} · {_when(d["time"])}', '', tidy(d.get('note') or '（无补充意见）'), '']
+        out += [f'### {n}. {gate} · {dict(approve="批准", revise="修订成品", answer="答复", comment="意见").get(d["action"], "退回修改")} · {_when(d["time"])}', '', tidy(d.get('note') or '（无补充意见）'), '']
     out += ['## 步骤', '', '| # | 步骤 | 角色 | 平台与模型 | 状态 | 完成时间 | 用时（分钟） | 结果摘要 |', '|---|---|---|---|---|---|---|---|']
-    for st in expand(s['line']):
+    for st in steps_of(s):
         r = s['steps'].get(st['id'], {})
-        who = 'Phil' if st['kind'] == 'gate' else f'{st["role"]} {name[st["role"]]["name"]}'
+        who = 'Phil' if st['kind'] == 'gate' else f'{st["role"]} {name[st["role"]]["name"]}' if st.get('role') else '本机程序'
         made = {'claude': 'Claude Code', 'codex': 'Codex', 'local': '本机程序'}.get(r.get('provider'), '')
         out.append('| ' + ' | '.join(_cell(x) for x in (st['index'] + 1, st['title'], who, f'{made} {r.get("model") or ""}'.strip(), STEP_TEXT.get(r.get('status'), r.get('status') or ''),
                    _when(r.get('ended')), round(r['seconds'] / 60, 1) if r.get('seconds') else '', r.get('summary') or '')) + ' |')
@@ -159,10 +178,10 @@ def record(s):
 
 def research():
     """[(folder, name, runs newest first)] for research projects that have something to show."""
-    runs = [s for s in list_runs() if s['line'] == 'R' and s['status'] != 'CANCELLED']
+    runs = [s for s in list_runs(True) if s['line'] == 'R' and s['status'] != 'CANCELLED']
     out = []
     for p in projects()['R']:
-        mine = [s for s in runs if s['project'] == p['id'] and (_doc(s, 'brief') or s.get('decisions'))]
+        mine = [s for s in runs if s['project'] == p['id'] and (_plan(s) or _doc(s, 'brief') or s.get('decisions'))]
         if mine:
             out.append((p['id'].split('/')[1], p['name'], mine))
     return out
@@ -174,7 +193,7 @@ def redoing(s):
 
 
 def progress(s):
-    steps = expand(s['line'])
+    steps = steps_of(s)
     done = sum(s['steps'].get(x['id'], {}).get('status') == 'done' for x in steps)
     return ('修订中 · ' if redoing(s) else '') + f'{STATUS_TEXT.get(s["status"], s["status"])}，已完成 {done}/{len(steps)} 步'
 
@@ -210,7 +229,7 @@ def build_repo():
     files['README.md'] = '\n'.join([
         '# research', '', '用 AI 智能体流水线完成的遥感与地学研究。每个项目由 Phil 提出问题、确认方向并验收成品，中间步骤由 AI 角色完成。', '',
         '## 研究项目', '', '| 项目 | 分类 | 进度 |', '|---|---|---|', *rows, '', f'网页版：{site["site"]}{site["sync"]["site_path"]}', '', '## 目录', '', '| 目录 | 内容 |', '|---|---|',
-        '| `projects/<项目>/README.md` | 项目说明，由立项书和研究方向书合并 |', '| `projects/<项目>/code/` | 项目代码 |', '| `projects/<项目>/figures/` | 典型区域图表 |',
+        '| `projects/<项目>/README.md` | 项目说明，由研究方案整理 |', '| `projects/<项目>/code/` | 项目代码 |', '| `projects/<项目>/figures/` | 典型区域图表 |',
         '| `projects/<项目>/records/` | 运行记录和审核意见 |', '| [`AI_Workflow/`](AI_Workflow/) | 平台程序、角色配置和说明文档，从 [AI_Studio.md](AI_Workflow/AI_Studio.md) 开始看 |', '',
         '原始数据、处理后数据和过程文件不在这里。内容由程序自动同步。', '']).encode()
     return files
@@ -273,7 +292,7 @@ def translate(invoke=None):
     invoke, notes, changed, again = invoke or cli.invoke, [], False, None
     later = lambda minutes: (datetime.now().astimezone() + timedelta(minutes=minutes)).isoformat(timespec='seconds')
     reg, st = registry(), settings()
-    role = roles(reg)['B06']
+    role = next(r for r in paper()['roles'] if r['id'] == 'R7')
     chosen, model = role_choice(st, role)
     provider = chosen or role['executor']
     for folder, name, runs in research():
@@ -301,7 +320,7 @@ def translate(invoke=None):
             again = (resets + timedelta(minutes=2)).isoformat(timespec='seconds') if resets else later(30)
             continue
         u = out.get('usage') or {}
-        append_usage(dict(time=now(), run=runs[0]['id'], line='R', step='english', role='B06', provider=provider, seconds=out.get('seconds', 0),
+        append_usage(dict(time=now(), run=runs[0]['id'], line='R', step='english', role='R7', provider=provider, seconds=out.get('seconds', 0),
                           **{k: u.get(k, 0) for k in ('input_tokens', 'output_tokens', 'cached_tokens', 'cost_usd')}, model=u.get('model', ''), effort=u.get('effort', '')))
         m = re.match(r'\s*NAME: *(.+)\n+# (.+)\n+([\s\S]+)', out.get('text', '').replace('\r\n', '\n'))
         bad = faults(f'{name}\n{title}\n{body}', '\n'.join(m.groups())) if m else ['格式不符']
@@ -330,7 +349,7 @@ STATUS_EN = {'QUEUED': 'Queued', 'RUNNING': 'In progress', 'WAITING_H1': 'Awaiti
 
 
 def progress_en(s):
-    steps = expand(s['line'])
+    steps = steps_of(s)
     done = sum(s['steps'].get(x['id'], {}).get('status') == 'done' for x in steps)
     return ('Under revision · ' if redoing(s) else '') + f'{STATUS_EN.get(s["status"], s["status"])}, {done} of {len(steps)} steps completed'
 
@@ -401,7 +420,7 @@ def _short(text, size):
 
 def products(line):
     """Public products of one pipeline, newest first: only what Phil published to the website at H2."""
-    out = [(s, c) for s in list_runs() if s['line'] == line and (c := publisher.online(s).get('website')) and c.get('card')]
+    out = [(s, c) for s in list_runs(True) if s['line'] == line and (c := publisher.online(s).get('website')) and c.get('card')]
     return sorted(out, key=lambda x: x[1].get('finished') or '', reverse=True)
 
 
@@ -420,6 +439,9 @@ SCRIPT = '''/* Generated by AI Workflow: software and courses that were accepted
   var OZ = window.OZ; if (!OZ) return;
   var tools = %s;
   var courses = %s;
+  tools.forEach(function (t) {  // a newer version of a tool that content.js describes
+    if (t.update) (OZ.tools || []).forEach(function (x) { if (x.id === t.id) ['summary', 'version', 'date', 'download'].forEach(function (k) { if (t[k]) x[k] = t[k]; }); });
+  });
   OZ.tools = (OZ.tools || []).concat(tools.filter(function (t) { return !(OZ.tools || []).some(function (x) { return x.id === t.id; }); }));
   var list = document.querySelector('[data-render="tools-list"]'), zh = document.documentElement.lang.indexOf('zh') === 0;
   if (!list || !courses.en) return;
@@ -428,17 +450,27 @@ SCRIPT = '''/* Generated by AI Workflow: software and courses that were accepted
 '''
 
 
+def product_path(path):
+    """Files of the Tools section that the software update writes; the research update never touches them."""
+    pub = registry()['publishing']
+    return path == pub['sync']['list_script'] or path.startswith((pub['site_paths']['E'], 'zh/' + pub['site_paths']['E']))
+
+
 def build_products():
     """Lists of published software and courses. The software appears in the existing Tools list through one small data file."""
     pub, tools, files, block = registry()['publishing'], [], {}, {}
     for s, c in products('S'):
-        k = c['card']
-        item = dict(id=c['prefix'].rstrip('/').split('/')[-1], name=dict(en=tidy(k['title_en']), zh=tidy(k['title_zh'])), summary=dict(en=tidy(k['summary_en']), zh=tidy(k['summary_zh'])),
+        k, slug = c['card'], c['prefix'].rstrip('/').split('/')[-1]
+        if slug in {t['id'] for t in tools}:  # an upgrade made in a later run has the same page
+            continue
+        item = dict(id=slug, name=dict(en=tidy(k['title_en']), zh=tidy(k['title_zh'])), summary=dict(en=tidy(k['summary_en']), zh=tidy(k['summary_zh'])),
                     platforms=['windows'], version=k['version'], date=(c.get('finished') or '')[:10])
         if any(f['dest'] == 'icon.png' for f in c['files']):
             item['iconImg'] = 'icon.png'
         if url := publisher.online(s).get('release', {}).get('download'):
             item['download'] = url
+        if slug in (pub['app'].get('adopt') or {}):
+            item['update'] = True
         tools.append(item)
     if products('E'):
         base = pub['site_paths']['E']
@@ -494,7 +526,7 @@ def build_site():
     </div></section>
     {done}
     <section class="section" style="padding-top:20px"><div class="container">{f'<div class="section-head"><h2>{w["wips"]}</h2></div>' if papers else ""}<div class="grid">{"".join(cards[lang])}</div></div></section>''')
-    return {**files, **build_products()}
+    return files
 
 
 # ---------------------------------------------------------------- safety and upload
@@ -515,8 +547,9 @@ def check(files):
 blob_sha = publisher.blob_sha
 
 
-def push(repo, branch, files, prefix, message):
-    """One commit with only the differences. Returns dict(commit, changed, removed, skipped)."""
+def push(repo, branch, files, prefix, message, own=lambda path: True, before_split=None):
+    """One commit with only the differences. Returns dict(commit, changed, removed, skipped). Files that are not `own` are left
+    alone, also when an older record of this place still names them. before_split: place of the record that both updates once shared."""
     call, gh = publisher.call, publisher.gh
     info = call('github', 'GET', gh(repo))
     publisher.need((info.get('permissions') or {}).get('push'), f'令牌没有写入 {repo} 的权限')
@@ -529,9 +562,12 @@ def push(repo, branch, files, prefix, message):
     listing = call('github', 'GET', gh(f'{repo}/git/trees/{base}?recursive=1'))
     publisher.need(not listing.get('truncated'), f'{repo} 文件太多，无法核对')
     remote = {x['path']: x for x in listing['tree'] if x['type'] == 'blob'}
-    old = {}
-    if prefix + STATE in remote:
-        old = json.loads(base64.b64decode(call('github', 'GET', gh(f'{repo}/git/blobs/{remote[prefix + STATE]["sha"]}'))['content']))['files']
+    old, other = {}, {}
+    place = next((p + STATE for p in (prefix, before_split) if p is not None and p + STATE in remote), None)
+    if place:
+        known = json.loads(base64.b64decode(call('github', 'GET', gh(f'{repo}/git/blobs/{remote[place]["sha"]}'))['content']))['files']
+        old = {p: x for p, x in known.items() if own(p)}
+        other = {p: x for p, x in known.items() if not own(p)} if place == prefix + STATE else {}  # the other update may still need them
     before = sum(p.startswith(TOP) for p in old)
     publisher.need(sum(p.startswith(TOP) for p in files) * 2 >= before, '本机平台文件少了一半以上，已停止同步，请检查磁盘')
     send, skipped, state = {}, [], {}
@@ -550,7 +586,7 @@ def push(repo, branch, files, prefix, message):
     result = dict(commit=None, changed=len(send), removed=len(gone), skipped=skipped, files=len(files))
     if not send and not gone:
         return result
-    send[prefix + STATE] = json.dumps(dict(note='自动同步记录，请勿修改', files=state), ensure_ascii=False, indent=1).encode()
+    send[prefix + STATE] = json.dumps(dict(note='自动同步记录，请勿修改', files={**other, **state}), ensure_ascii=False, indent=1).encode()
     tree, batches, size = [dict(path=p, mode='100644', type='blob', sha=None) for p in gone], [], 0
     for path, data in send.items():
         row = dict(path=path, mode='100644', type='blob')
@@ -576,8 +612,10 @@ def push(repo, branch, files, prefix, message):
 
 # ---------------------------------------------------------------- when to sync
 
-def ready():
+def ready(part='paper'):
     st = settings()
+    if part == 'app':
+        return bool(st.get('software_sync') and keys.bound('research') and keys.bound('github'))
     return bool(st.get('github_sync') and st.get('research_repo') and keys.bound('research'))
 
 
@@ -603,7 +641,7 @@ def _upload(out, only=('repo', 'site')):
                     continue
                 files = make()
                 check(files)
-                r = push(repo, branch, files, prefix, 'Daily update')
+                r = push(repo, branch, files, prefix, 'Daily update', **({} if key == 'repo' else dict(own=lambda p: not product_path(p))))
                 out[key] = dict(r, commit=r['commit'] or (out.get(key) or {}).get('commit'), time=now(), url=f'https://github.com/{repo}' if key == 'repo' else pub['site'] + prefix)
         if not out['error']:
             out['last_ok'] = now()
@@ -611,8 +649,54 @@ def _upload(out, only=('repo', 'site')):
         out['error'] = (str(e) or type(e).__name__)[:400]
 
 
+def publish_software():
+    """Software that Phil accepted at H2 before the latest 9:00 goes online now, before the lists are made. Later approvals wait
+    for the next day. A failed channel is tried again; a result that is unknown waits for Phil."""
+    notes = []
+    for s in reversed(list_runs(True)):
+        plan = s.get('publish') or {}
+        try:
+            if s.get('flow') != 'app' or s['status'] != 'ACCEPTED' or datetime.fromisoformat(plan['approved']) >= slot() \
+                    or not any(c['state'] in ('PENDING', 'FAILED', 'SENDING') for c in plan['channels'].values()):
+                continue
+            states = publisher.publish_run(s['id'])
+            bad = [plan['channels'][ch]['name'] for ch, x in states.items() if x in ('FAILED', 'UNKNOWN')]
+            notes.append(f'软件 {s["title"][:40]}：' + ('、'.join(bad) + ' 发布未完成，请在 AI App 中查看' if bad else '已发布'))
+        except Exception as e:
+            notes.append(f'软件 {str(s.get("title"))[:40]} 未发布：{(str(e) or type(e).__name__)[:200]}')
+    return notes
+
+
+def sync_software():
+    """The daily update of AI App: approved software first, then the lists of the Tools section."""
+    lock = file_lock(EN.parent / 'software.lock', timeout=0.2)
+    try:
+        lock.__enter__()
+    except TimeoutError:
+        return read_json(APP_STATUS, {}) or {}
+    try:
+        old = read_json(APP_STATUS, {}) or {}
+        out = dict({k: old.get(k) for k in ('last_ok', 'site')}, started=now(), error=None, notes=old.get('notes'))
+        write_json(APP_STATUS, dict(out, running=True))
+        pub = registry()['publishing']
+        out['notes'] = publish_software()
+        try:
+            with file_lock(publisher.GIT_LOCK, timeout=600):
+                files = build_products()
+                check(files)
+                r = push(pub['site_repo'], pub['site_branch'], files, pub['site_paths']['S'], 'Daily update (tools)', own=product_path, before_split=pub['sync']['site_path'])
+            out.update(last_ok=now(), site=dict(r, commit=r['commit'] or (out.get('site') or {}).get('commit'), time=now(), url=pub['site'] + 'zh/' + pub['site_paths']['S']))
+        except Exception as e:
+            out['error'] = (str(e) or type(e).__name__)[:400]
+        out['finished'] = now()
+        write_json(APP_STATUS, out)
+        return out
+    finally:
+        lock.__exit__(None, None, None)
+
+
 def sync(invoke=None, late=False):
-    """Translate what changed, then upload both languages together. If the translation has to wait (quota), the Chinese pages
+    """The daily update of AI Paper. Translate what changed, then upload both languages together. If the translation has to wait (quota), the Chinese pages
     go online anyway and the English ones follow: late=True only looks for a translation that has become possible."""
     lock = file_lock(EN / 'sync.lock', timeout=0.2)
     try:
@@ -639,7 +723,7 @@ def sync(invoke=None, late=False):
 
 
 def run():
-    """The daily update. When an English version has to wait for the quota, stay in the background until it is back."""
+    """The daily update of AI Paper. When an English version has to wait for the quota, stay in the background until it is back."""
     out = sync()
     if not out.get('again'):
         return out
@@ -656,19 +740,24 @@ def run():
     return out
 
 
-def trigger():
+def kick(*parts):
+    """Start what is due; without a name both updates."""
+    return [p for p in parts or PARTS if ready(p) and due(p) and trigger(p)]
+
+
+def trigger(part):
     """Sync in a process of its own so nothing waits for GitHub."""
-    if os.environ.get('AIWF_NOSPAWN') or os.environ.get('AIWF_NOSYNC') or not ready():
+    if os.environ.get('AIWF_NOSPAWN') or os.environ.get('AIWF_NOSYNC') or not ready(part):
         return False
-    subprocess.Popen([sys.executable, '-I', '-B', str(Path(__file__).resolve()), 'run'], cwd=str(ROOT), close_fds=True,
+    subprocess.Popen([sys.executable, '-I', '-B', str(Path(__file__).resolve()), 'run', part], cwd=str(ROOT), close_fds=True,
                      creationflags=0x00000008 | 0x00000200 | getattr(subprocess, 'CREATE_NO_WINDOW', 0),
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return True
 
 
-def due():
+def due(part='paper'):
     """Once a day; a failed or interrupted update is tried again after half an hour."""
-    last = read_json(STATUS, {}) or {}
+    last = read_json(PARTS[part][0], {}) or {}
     if not last.get('started'):
         return True
     started = datetime.fromisoformat(last['started'])
@@ -677,23 +766,25 @@ def due():
     return started < slot()
 
 
-def view():
-    last = read_json(STATUS, {}) or {}
-    return dict(on=bool(settings().get('github_sync')), ready=ready(), next=(slot() + timedelta(days=1)).isoformat(timespec='minutes'), **{k: last.get(k) for k in ('started', 'finished', 'last_ok', 'error', 'notes', 'repo', 'site')},
+def view(part='paper'):
+    last = read_json(PARTS[part][0], {}) or {}
+    return dict(on=bool(settings().get(PARTS[part][1])), ready=ready(part), next=(slot() + timedelta(days=1)).isoformat(timespec='minutes'), **{k: last.get(k) for k in ('started', 'finished', 'last_ok', 'error', 'notes', 'repo', 'site')},
                 running=bool(last.get('running')) and datetime.now().astimezone() - datetime.fromisoformat(last['started']) < timedelta(minutes=30))
 
 
 if __name__ == '__main__':
     sys.stdout.reconfigure(encoding='utf-8')
     if sys.argv[1:2] == ['preview'] and len(sys.argv) == 3:
-        for name, files in (('repo', build_repo()), ('site', build_site())):
+        for name, files in (('repo', build_repo()), ('site', build_site()), ('tools', build_products())):
             check(files)
             for path, data in files.items():
                 target = Path(sys.argv[2]) / name / path
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(data)
             print(name, len(files), 'files', round(sum(map(len, files.values())) / 1e6, 2), 'MB')
-    elif sys.argv[1:] == ['run']:
-        print(json.dumps(run(), ensure_ascii=False, indent=2))
+    elif sys.argv[1:2] == ['run'] and set(sys.argv[2:]) <= set(PARTS):
+        for part in sys.argv[2:] or ('app', 'paper'):  # without a name: also what an older program that is still running asks for
+            if ready(part):
+                print(json.dumps(sync_software() if part == 'app' else run(), ensure_ascii=False, indent=2))
     else:
         raise SystemExit(__doc__)

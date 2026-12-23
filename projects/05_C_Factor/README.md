@@ -1,7 +1,7 @@
 # MODIS 停止更新后 NSW 月度 C 因子的延续
 
 **项目**：C Factor 延续性分析  
-**进度**：进行中，已完成 8/23 步
+**进度**：进行中，已完成 15/20 步
 
 > 本页由程序自动同步。研究仍在进行，内容可能修改；未经最终验收的结果请勿引用。
 
@@ -91,6 +91,16 @@
 ## 8 方向批准意见
 
 VIIRS 等需要登录的数据，由本机下载程序用我绑定的账号下载，不需要我手动下载；其余以研究方向书为准。
+
+## 典型区域图表
+
+![region_cover_bias](figures/region_cover_bias.png)
+
+![region_erosion](figures/region_erosion.png)
+
+![region_suitability](figures/region_suitability.png)
+
+![region_threshold_crossing](figures/region_threshold_crossing.png)
 
 ## 相关文件
 

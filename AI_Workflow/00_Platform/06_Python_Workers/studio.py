@@ -11,6 +11,10 @@ TEXT_LIMIT = 60000
 DOC_SUFFIX = ('.md', '.json', '.csv', '.txt', '.bib', '.srt', '.py', '.cs', '.xaml')
 
 
+def reg_repo():
+    return registry()['publishing']['app']['repo']
+
+
 def guess_line(text):
     t = text.lower()
     if re.search(r'课程|视频|教学|讲解|微课|系列课|教程|lesson|course|video', t):
@@ -19,7 +23,7 @@ def guess_line(text):
         return 'S'
     if re.search(r'论文|研究|科研|实验|假设|数据|遥感|模型|paper|research', t):
         return 'R'
-    raise ValueError('无法判断属于哪条流程，请在左侧选择 科研论文 / Windows 软件 / 课程视频')
+    raise ValueError('无法判断属于哪条流程，课程请写明“课程”或“视频”；软件和论文请用左侧的 AI App、AI Paper')
 
 
 def summary(s, steps_by_line):
@@ -126,8 +130,7 @@ def handle(q):
                 pass
         runs = list_runs()
         try:
-            if gitsync.ready() and gitsync.due():
-                gitsync.trigger()
+            gitsync.kick()
         except Exception:
             pass
         lines = {k: dict(name=v['name'], product=v['product'], chief=v['chief'], department=v['department'],
@@ -147,6 +150,10 @@ def handle(q):
         direction = str(q.get('direction', '')).strip()
         line = q.get('line') or 'auto'
         line = guess_line(direction) if line == 'auto' else line
+        if line == 'R':
+            raise ValueError('科研论文请在 AI Paper 中新建：点左侧「AI Paper」打开')
+        if line == 'S':
+            raise ValueError('Windows 软件请在 AI App 中新建：点左侧「AI App」打开')
         if line not in LINES:
             raise ValueError('未知流程')
         project = q.get('project') or None
@@ -188,7 +195,7 @@ def handle(q):
         pid = add_project(q['line'], q['name'])
         return dict(ok=True, id=pid, message='已新建项目 ' + pid)
     if cmd == 'settings':
-        change = {k: bool(q[k]) for k in ('claude', 'codex', 'switch', 'github_sync') if k in q}
+        change = {k: bool(q[k]) for k in ('claude', 'codex', 'switch', 'github_sync', 'software_sync') if k in q}
         if q.get('effort') in ('', *pipeline.cli.EFFORTS):
             change['effort'] = q['effort']
         return dict(ok=True, settings=save_settings(change), message='设置已保存')
@@ -213,9 +220,9 @@ def handle(q):
         save_settings({key: picked})
         return dict(ok=True, message=f'{rid} 已更换' + swap_text(pipeline.roles_changed([rid], old)))
     if cmd == 'rolesDefault':
-        old = settings()
-        save_settings(dict(role_provider={}, role_cross={}))
-        return dict(ok=True, message='全部角色已恢复默认' + swap_text(pipeline.roles_changed({*old['role_provider'], *old['role_cross']}, old)))
+        old, mine = settings(), {r['id'] for r in registry()['roles']}  # the choices for AI Paper stay
+        save_settings({k: {a: b for a, b in old[k].items() if a not in mine} for k in ('role_provider', 'role_cross')})
+        return dict(ok=True, message='全部角色已恢复默认' + swap_text(pipeline.roles_changed({*old['role_provider'], *old['role_cross']} & mine, old)))
     if cmd == 'open':
         if q.get('id'):
             s = load_run(q['id'])
@@ -251,6 +258,12 @@ def handle(q):
         except RuntimeError as e:
             raise ValueError(str(e)) from None
         return dict(ok=True, flows=r['flows'], message=f'n8n 流程已启用 {sum(r["flows"].values())}/4')
+    if cmd == 'openPaper':
+        os.startfile(str(ROOT / '06_AI_Paper/app/AI_Paper.exe'))
+        return dict(ok=True, message='正在打开 AI Paper')
+    if cmd == 'openSoftware':
+        os.startfile(str(ROOT / '07_AI_App/app/AI_App.exe'))
+        return dict(ok=True, message='正在打开 AI App')
     if cmd == 'openApp':
         url = {'paperclip': 'http://127.0.0.1:3100', 'n8n': 'http://127.0.0.1:5678/home/workflows'}[q['app']]
         if q.get('id'):
@@ -301,11 +314,15 @@ def handle(q):
         repo = str(q.get('repo', '')).strip().removeprefix('https://github.com/').strip('/').removesuffix('.git')
         if repo and not publisher.REPO.fullmatch(repo):
             raise ValueError('请按 用户名/仓库名 填写')
+        if repo.lower() == reg_repo().lower():
+            raise ValueError(f'{repo} 是软件代码库，位置已经固定，不用在这里填写。这一栏只用于科研论文和每日更新')
         return dict(ok=True, settings=save_settings(dict(research_repo=repo)), message='科研代码库已保存')
     if cmd == 'gitSync':
         if not gitsync.ready():
             raise ValueError('请先打开自动同步、填写科研代码库并绑定 GitHub 科研令牌')
-        gitsync.trigger()
+        gitsync.trigger('paper')
+        if q.get('all'):  # the workbench: its courses are listed in the Tools section
+            gitsync.trigger('app')
         return dict(ok=True, message='已开始同步，约一分钟后显示结果')
     if cmd == 'openSync':
         url = ((gitsync.view().get('site' if q.get('to') == 'site' else 'repo')) or {}).get('url') or ''

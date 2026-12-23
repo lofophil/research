@@ -143,6 +143,7 @@ class GitSyncTest(unittest.TestCase):
         for s in common.list_runs():
             common.run_path(s['id']).unlink()
         gitsync.STATUS.unlink(missing_ok=True)
+        gitsync.APP_STATUS.unlink(missing_ok=True)
         for f in gitsync.EN.glob('*.json'):
             f.unlink()
         self.calls, self.reply = [], self.good
@@ -150,7 +151,7 @@ class GitSyncTest(unittest.TestCase):
         agent_cli.invoke = lambda *a, **k: (self.calls.append((a, k)), dict(text=self.reply(a[1]), seconds=1, usage={}))[1]
         self.git = publisher.TRANSPORT = Git()
         keys.secret, keys.bound = (lambda s: 'test-key-' + s), (lambda s: True)
-        common.save_settings(dict(research_repo=REPO, github_sync=True))
+        common.save_settings(dict(research_repo=REPO, github_sync=True, software_sync=True))
         (common.ROOT / 'Readme.md').write_text('说明', encoding='utf-8')
         s = self.run_ = pipeline.new_run('R', '同步测试')
         self.base = common.ROOT / s['project']
@@ -201,7 +202,8 @@ class GitSyncTest(unittest.TestCase):
 
     def test_published_products_join_the_lists(self):
         script = common.registry()['publishing']['sync']['list_script']
-        gitsync.sync()
+        both = lambda: (gitsync.sync_software(), gitsync.sync())[1]
+        both()
         self.assertIn('var tools = []', self.git.file(SITE, script).decode())
         self.assertNotIn('courses/index.html', self.git.tree(SITE))
         rid = self.published('R')
@@ -210,7 +212,7 @@ class GitSyncTest(unittest.TestCase):
         hidden = pipeline.new_run('S', '没有发布的软件')
         with common.edit_run(hidden['id']) as r:
             r['status'] = 'ACCEPTED'
-        out = gitsync.sync()
+        out = both()
         self.assertIsNone(out['error'])
         read = lambda path: self.git.file(SITE, path).decode()
         for path, title in (('research/index.html', 'Good &lt;b&gt;item'), ('zh/research/index.html', '好成品')):
@@ -224,8 +226,47 @@ class GitSyncTest(unittest.TestCase):
         self.assertNotIn('<b>item', js.split('var courses')[1])
         with common.edit_run(rid) as r:  # while it is being corrected the public version stays listed
             r.update(status='RUNNING', revisions=[dict(publish=r.pop('publish'), before={})])
-        gitsync.sync()
+        both()
         self.assertIn('好成品', read('zh/research/index.html'))
+
+    def test_each_update_leaves_the_other_alone(self):
+        pub = common.registry()['publishing']
+        script, state = pub['sync']['list_script'], pub['sync']['site_path'] + gitsync.STATE
+        # the record of the time before the split names the Tools list too
+        self.git.put(SITE, script, b'old list')
+        self.git.put(SITE, state, json.dumps(dict(files={script: gitsync.blob_sha(b'old list')})).encode())
+        self.git.put(SITE, 'tools/index.html', b'by hand')
+        self.published('S')
+        self.assertIsNone(gitsync.sync()['error'])  # research first: the list stays as it is
+        self.assertEqual(self.git.file(SITE, script), b'old list')
+        self.assertIsNone(common.read_json(gitsync.APP_STATUS))
+        research, repo = {k: v for k, v in self.git.tree(SITE).items() if 'research/' in k}, self.git.repos[REPO]['head']
+        out = gitsync.sync_software()
+        self.assertEqual((out['error'], out['site']['skipped'], out['site']['changed']), (None, [], 1))
+        self.assertIn(b'item-s', self.git.file(SITE, script))
+        self.assertEqual({k: v for k, v in self.git.tree(SITE).items() if 'research/' in k}, research)
+        self.assertEqual((self.git.repos[REPO]['head'], self.git.file(SITE, 'tools/index.html')), (repo, b'by hand'))
+        listed = self.git.file(SITE, script)
+        self.write(f'00_Requirements/{self.run_["id"]}/research_direction.md', DIRECTION + '\n新的一段\n')
+        self.assertIsNone(gitsync.sync()['error'])
+        self.assertEqual(self.git.file(SITE, script), listed)
+        head = self.git.repos[SITE]['head']
+        gitsync.sync_software()
+        self.assertEqual(self.git.repos[SITE]['head'], head)  # nothing new, no commit
+        files = gitsync.build_repo()
+        self.assertFalse([p for p in files if '02_Software' in p or '07_AI_App' in p or 'AI_App' in p])
+
+    def test_each_update_has_its_own_switch_and_time(self):
+        started, old = [], gitsync.trigger
+        gitsync.trigger = lambda part: started.append(part) or True
+        try:
+            self.assertEqual(gitsync.kick(), ['paper', 'app'])
+            gitsync.sync()
+            self.assertEqual((gitsync.due('paper'), gitsync.due('app'), gitsync.kick()), (False, True, ['app']))
+            common.save_settings(dict(software_sync=False))
+            self.assertEqual((gitsync.kick(), gitsync.ready('paper'), gitsync.view('app')['on'], gitsync.view()['on']), ([], True, False, True))
+        finally:
+            gitsync.trigger = old
 
     def test_without_quota_the_old_english_page_stays_and_catches_up(self):
         import agent_cli

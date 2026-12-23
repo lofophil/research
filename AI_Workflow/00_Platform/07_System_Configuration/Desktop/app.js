@@ -1,6 +1,6 @@
 'use strict';
 /* AI Workflow 4 workbench. Talks to studio.py through the WebView2 host (one JSON request per message). */
-let D = null, page = 'home', runId = '', detailData = null, lineChoice = 'auto', docTab = 0, filter = 'ALL', seq = 0;
+let D = null, page = 'home', runId = '', detailData = null, lineChoice = 'E', docTab = 0, filter = 'ALL', seq = 0;
 const pending = new Map();
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -80,12 +80,12 @@ function keepForm(draw) {
 }
 function render() {
   if (!D) return;
-  const nav = [['home', '首页'], ['runs', '全部运行'], ['flow', '三条流水线'], ['budget', '额度规划'], ['roles', '角色团队'], ['accounts', '数据账号'], ['settings', '模型与环境']];
+  const nav = [['home', '首页'], ['runs', '全部运行'], ['flow', '课程流水线'], ['budget', '额度规划'], ['roles', '角色团队'], ['accounts', '数据账号'], ['settings', '模型与环境']];
   const w = waiting().length;
-  $('#side').innerHTML = `<div class="brand">AI Workflow 4<span>科研 · 软件 · 课程 智能体工作室</span></div>` +
-    nav.map(([k, t]) => `<button data-go="${k}" class="${page === k || (page === 'run' && k === 'runs') ? 'on' : ''}">${t}${k === 'home' && w ? `<span class="count">${w}</span>` : ''}</button>`).join('') +
+  $('#side').innerHTML = `<div class="brand">AI Workflow 4<span>课程 智能体工作室</span></div>` +
+    nav.map(([k, t]) => `<button data-go="${k}" class="${page === k || (page === 'run' && k === 'runs') ? 'on' : ''}">${t}${k === 'home' && w ? `<span class="count">${w}</span>` : ''}</button>`).join('') + '<button data-act="openPaper">AI Paper · 科研论文 ↗</button><button data-act="openSoftware">AI App · 软件 ↗</button>' +
     `<div class="foot">版本 ${esc(D.version)}<br>你只做两件事：确认方向（H1），验收成品并选择发布渠道（H2）。</div>`;
-  const titles = {home: '首页', runs: '全部运行', flow: '三条流水线', budget: '额度规划', roles: '角色团队', accounts: '数据账号', settings: '模型与环境', run: '运行详情'};
+  const titles = {home: '首页', runs: '全部运行', flow: '课程流水线', budget: '额度规划', roles: '角色团队', accounts: '数据账号', settings: '模型与环境', run: '运行详情'};
   const sv = D.services, up = Object.values(sv).filter(Boolean).length;
   $('#bar').innerHTML = `<div class="title">${titles[page]}</div><span class="small muted">Claude ${D.usage.claude.window}/${D.usage.claude.window_cap} · Codex ${D.usage.codex.window}/${D.usage.codex.window_cap} 次（${D.budget.window_hours} 小时）</span><a data-go="settings" class="small">平台 ${up}/3 在线</a><button data-act="refresh">刷新</button>`;
   keepForm(() => { $('#content').innerHTML = ({home, runs: runList, flow, budget: budgetPage, roles: roleList, accounts: accountsPage, settings: settingsPage, run: runPage})[page](); });
@@ -100,17 +100,17 @@ function projectOptions(k) {
 function home() {
   const w = waiting(), live = D.runs.filter(r => ['RUNNING', 'QUEUED', 'PAUSED'].includes(r.status) && !needs(r) && !keyAlert(r));
   return `<div class="hero"><h1>提出你的问题与产品目标</h1>
-    <p>AI 团队会写出立项书和方向方案给你确认（H1），然后自动完成研究/开发/制作、互相审查与返工，最后把成品交给你验收并选择发布渠道（H2）。</p>
-    <div class="chips" style="margin-top:12px">${[['auto', '自动识别'], ['R', '科研论文'], ['S', 'Windows 软件'], ['E', '课程视频']].map(([k, t]) =>
+    <p>AI 团队会写出立项书和方向方案给你确认（H1），然后自动完成制作、互相审查与返工，最后把成品交给你验收并选择发布渠道（H2）。</p>
+    <div class="chips" style="margin-top:12px">${[['E', '课程视频']].map(([k, t]) =>
       `<span class="chip ${lineChoice === k ? 'on' : ''}" data-line="${k}">${t}</span>`).join('')}</div>
-    <textarea id="direction" maxlength="3000" placeholder="例：研究 2015–2024 年新南威尔士州 MODIS 与 SEED 植被指数产品的一致性差异，产出一篇可投稿到 Remote Sensing 的英文论文。"></textarea>
+    <textarea id="direction" maxlength="3000" placeholder="例：做一套 3 集的 QGIS 入门视频课程，面向没有基础的学生。论文请用 AI Paper，软件请用 AI App。"></textarea>
     <div class="opts"><div><label>项目</label><select id="project">${projectOptions(lineChoice)}</select></div>
-      <div><label>新项目名称（选择“新建项目”时填写）</label><input id="newProject" maxlength="60" placeholder="例：NSW 植被指数对比"></div>
+      <div><label>新项目名称（选择“新建项目”时填写）</label><input id="newProject" maxlength="60" placeholder="例：QGIS 入门课程"></div>
       <button class="primary" data-act="create" style="height:38px">开始</button></div>
       <div class="row" style="margin-top:10px"><button data-act="pickRefs">添加参考资料</button><span class="small">${newRefs.length ? newRefs.map((f, i) => `${esc(f.split(/[\\/]/).pop())} <a data-act="dropRef" data-i="${i}" style="color:#fff;text-decoration:underline">移除</a>`).join('　') : '可选：任务书、论文、已有方案。AI 会先读再写，内容会发送给订阅模型。'}</span></div></div>
     ${w.length ? `<h2>待你处理（${w.length}）</h2><div class="card list">${w.map(item).join('')}</div>` : ''}
     <h2>进行中</h2>${live.length ? `<div class="card list">${live.map(item).join('')}</div>` : '<div class="card empty">暂无进行中的运行</div>'}
-    <h2>三条流水线</h2><div class="grid g3">${['R', 'S', 'E'].map(lineCard).join('')}</div>`;
+    <h2>流水线</h2><div class="grid g2">${['E'].map(lineCard).join('')}</div>`;
 }
 function lineCard(k) {
   const L = D.lines[k], n = D.runs.filter(r => r.line === k && !['ACCEPTED', 'CANCELLED'].includes(r.status)).length;
@@ -129,7 +129,7 @@ function item(r) {
 /* ---------------------------------------------------------------- run list */
 function runList() {
   const rows = D.runs.filter(r => filter === 'ALL' || r.line === filter);
-  return `<div class="chips">${[['ALL', '全部'], ['R', '科研论文'], ['S', 'Windows 软件'], ['E', '课程视频']].map(([k, t]) =>
+  return `<div class="chips">${[['ALL', '全部'], ['E', '课程视频']].map(([k, t]) =>
     `<span class="chip ${filter === k ? 'on' : ''}" data-filter="${k}">${t}</span>`).join('')}</div>
     <div class="card list" style="margin-top:12px">${rows.length ? rows.map(item).join('') : '<div class="empty">还没有运行</div>'}</div>`;
 }
@@ -268,13 +268,13 @@ function budgetPage() {
   return `<div class="grid g2">${['claude', 'codex'].map(p => { const u = D.usage[p], pct = Math.min(100, 100 * u.window / u.window_cap);
     return `<div class="card"><h3>${EXEC[p]}</h3><div class="progress"><i style="width:${pct}%"></i></div><div class="kv" style="margin-top:8px"><span class="k">最近 ${b.window_hours} 小时</span><span>${u.window} / ${u.window_cap} 次</span><span class="k">最近 24 小时</span><span>${u.day} / ${u.day_cap} 次</span><span class="k">24 小时 token</span><span>${u.tokens_day.toLocaleString()}</span></div></div>`; }).join('')}</div>
     <p class="small muted" style="margin:10px 0">次数上限是本机规划值，不是供应商公布的额度；达到上限时普通步骤换平台；设为“不交叉验证”的角色、交叉修改、审查和复核会暂停等待。在 agents.json 的 budget 中调整。</p>
-    ${['R', 'S', 'E'].map(k => { const v = b.plan[k]; return `<div class="card" style="margin-bottom:14px"><h3><span class="tag ${k}">${k}</span> ${esc(D.lines[k].name)} · 一次通过 ${v.base_calls} 次、约 ${(v.base_minutes / 60).toFixed(1)} 小时 · 单次运行上限 ${v.cap} 次</h3>
+    ${['E'].map(k => { const v = b.plan[k]; return `<div class="card" style="margin-bottom:14px"><h3><span class="tag ${k}">${k}</span> ${esc(D.lines[k].name)} · 一次通过 ${v.base_calls} 次、约 ${(v.base_minutes / 60).toFixed(1)} 小时 · 单次运行上限 ${v.cap} 次</h3>
       <table><tr><th>#</th><th>步骤</th><th>角色</th><th>首选平台</th><th>调用</th><th>预计分钟</th><th>返工最多再加</th></tr>${v.steps.map((x, i) => `<tr><td>${i + 1}</td><td>${esc(x.title)}</td><td>${esc(x.role || 'Phil')} ${esc(roleById(x.role).name || '')}</td><td>${EXEC[x.executor]}${x.solo ? '（不交叉）' : x.check ? '，' + EXEC[x.executor === 'codex' ? 'claude' : 'codex'] + ' 复核' : ''}</td><td>${x.calls || '—'}</td><td>${x.minutes || '—'}</td><td>${x.rework_calls || '—'}</td></tr>`).join('')}</table></div>`; }).join('')}`;
 }
 
 /* ---------------------------------------------------------------- flows and roles */
 function flow() {
-  return ['R', 'S', 'E'].map(k => {
+  return ['E'].map(k => {
     const L = D.lines[k];
     return `<div class="card" style="margin-bottom:14px"><h3><span class="tag ${k}">${k}</span> ${esc(L.name)} · 负责人 ${esc(L.chief)} ${esc(roleById(L.chief).name)}</h3>
       <p class="small muted">成品：${esc(L.product)}</p>
@@ -282,7 +282,7 @@ function flow() {
   }).join('') + `<div class="card"><h3>人工关卡</h3>${Object.entries(D.gates).map(([k, g]) => `<p><b>${k} ${esc(g.name)}</b>：${esc(g.when)}。${esc(g.phil)}</p>`).join('')}</div>`;
 }
 function roleList() {
-  const groups = ['shared', 'business', 'R', 'S', 'E'].filter(g => D.groups[g]).map(g => [g, D.groups[g]]);
+  const groups = ['shared', 'business', 'E'].filter(g => D.groups[g]).map(g => [g, D.groups[g]]);
   const changed = new Set([...Object.keys(D.settings.role_provider), ...Object.keys(D.settings.role_cross)]).size;
   return `<div class="row spread"><p class="small muted">每个角色的模型和交叉验证方式都可以在这里改，选完立即生效：正在执行的步骤改由新选择接着做，还没开始的步骤直接使用新选择。“最强”会随 Claude 和 Codex 的更新自动换成最新模型。</p>${changed ? `<button data-act="rolesDefault">全部恢复默认（已改 ${changed} 个）</button>` : ''}</div>` + groups.map(([g, name]) => `<h2><span class="tag ${g}">${esc(name)}</span></h2><div class="grid g3">${D.roles.filter(r => r.group === g).map(roleCard).join('')}</div>`).join('') +
     `<h2>参考的 GitHub 项目</h2><div class="card"><table><tr><th>仓库</th><th>借鉴内容</th></tr>${D.references.map(r => `<tr><td>${esc(r.repo)}</td><td>${esc(r.use)}</td></tr>`).join('')}</table></div>`;
@@ -366,7 +366,7 @@ let doctorResult = null;
 function syncBox() {
   const g = D.gitSync, line = (name, r) => r ? `<p class="small">${name}：<a href="#" data-act="openSync" data-to="${name === '网站' ? 'site' : 'repo'}">${esc(r.url.replace('https://', ''))}</a> · ${r.files} 个文件，上次更新 ${r.changed} 个${r.removed ? `，删除 ${r.removed} 个` : ''}</p>${(r.skipped || []).slice(0, 5).map(x => `<p class="small muted">未覆盖：${esc(x)}</p>`).join('')}` : '';
   return `<div class="syncbox"><div class="row spread"><b>GitHub 与网站每日更新</b><label class="small"><input type="checkbox" data-act="syncOnOff" ${g.on ? 'checked' : ''}> 开启</label></div>
-    <p class="small muted">把平台程序、角色配置、说明文档、项目说明、代码、典型区域图表、运行记录和审核意见同步到科研代码库，并更新网站的中英文研究项目页（英文由 AI 翻译）。你在 H2 批准发布的论文、软件和课程会自动加入网站的中英文列表。<b>两处都是公开的。</b>原始数据和其他文件不上传。</p>
+    <p class="small muted">更新分成两部分：AI Paper 更新科研代码库和网站 Research 栏目（下面显示这一部分，开关也只控制它）；AI App 更新软件代码库和网站 Tools 栏目，在 AI App 中查看。你在 H2 批准发布的课程列在 Tools 栏目。「立即同步」两部分都更新。<b>这些位置都是公开的。</b>原始数据和其他文件不上传。</p>
     ${g.error ? `<p class="small" style="color:var(--bad)">⚠ ${esc(g.error)}</p>` : ''}<p class="small">${g.running ? '⏳ 正在同步…' : g.last_ok ? '✅ 上次成功：' + esc(g.last_ok.slice(5, 16).replace('T', ' ')) : '还没有同步过'}${g.on ? ' · 每天更新一次，下次 ' + esc(g.next.slice(5, 16).replace('T', ' ')) : ''}</p>${(g.notes || []).map(x => `<p class="small muted">${esc(x)}</p>`).join('')}${line('代码库', g.repo)}${line('网站', g.site)}
     <button data-act="gitSync" ${g.ready && !g.running ? '' : 'disabled'}>立即同步</button></div>`;
 }
@@ -397,9 +397,9 @@ function settingsPage() {
       <div class="row"><span>Socialync ${D.keys.social ? '✅ 已绑定' : '⚪ 未绑定'}</span><button data-act="bindKey" data-service="social">绑定密钥</button></div>
       <div class="row" style="margin-top:6px"><span>GitHub 网站（ozatlas） ${D.keys.github ? '✅ 已绑定' : '⚪ 未绑定'}</span><button data-act="bindKey" data-service="github">绑定令牌</button></div>
       <div class="row" style="margin-top:6px"><span>GitHub 科研（个人账号） ${D.keys.research ? '✅ 已绑定' : '⚪ 未绑定'}</span><button data-act="bindKey" data-service="research">绑定令牌</button></div>
-      <label>科研代码库（用户名/仓库名）</label><div class="row" style="flex-wrap:nowrap"><input id="repo" value="${esc(s.research_repo)}" placeholder="例：lofophil/research"><button data-act="repo">保存</button></div>
+      <label>科研代码库（用户名/仓库名，只用于论文和每日更新，不是软件的位置）</label><div class="row" style="flex-wrap:nowrap"><input id="repo" value="${esc(s.research_repo)}" placeholder="例：lofophil/research"><button data-act="repo">保存</button></div>
       ${syncBox()}
-      <p class="small muted">网站：${esc(D.publishing.site)} · 软件下载包：${esc(D.publishing.software_release_repo)}</p>
+      <p class="small muted">网站：${esc(D.publishing.site)} · 软件代码库：${esc(D.publishing.app.repo)}</p>
       <button data-act="conns">检查连接</button>${conns ? `<p class="small">${conns.social.bound ? (conns.social.ok ? `Socialync 套餐 ${esc(conns.social.plan)}，${conns.social.canPost ? '可发布' : '不可发布：' + esc(conns.social.reason)}，剩余 ${esc(conns.social.remaining)}` : esc(conns.social.error)) : 'Socialync 未绑定'}</p>${Object.entries(conns.github.repos || {}).map(([r, v]) => `<p class="small">${esc(r)}：${esc(v)}</p>`).join('')}` : ''}</div></div>
     <div class="card" style="margin-top:14px"><div class="row spread"><h3>环境检查</h3><div class="row">
       <button data-act="doctor">检查工具与登录</button><button data-act="doctorLive">实测两个平台（各发一个极小任务）</button></div></div>
@@ -460,6 +460,7 @@ document.addEventListener('click', async e => {
   if (a === 'conns') { toast('正在读取账号…'); const r = await request({cmd: 'connections'}).catch(() => null); if (r) { conns = r.connections; if (conns.social.error) toast(conns.social.error, true); await load(); } return; }
   if (a === 'publishAgain') { const v = $('#restartAt') && $('#restartAt').value; return act({cmd: 'publishAgain', id: runId, start: v ? new Date(v).toISOString() : '', interval_hours: 24}); }
   if (a === 'resolve') return act({cmd: 'resolve', id: runId, channel: t.dataset.ch, published: !!t.dataset.ok});
+  if (a === 'openPaper' || a === 'openSoftware') return act({cmd: a});
   if (a === 'metrics') return act({cmd: 'metrics'});
   if (a === 'openBoard') return act({cmd: 'openApp', app: 'paperclip', id: runId});
   if (a === 'openPaperclip' || a === 'openN8n') return act({cmd: 'openApp', app: a === 'openN8n' ? 'n8n' : 'paperclip'});
@@ -477,7 +478,7 @@ document.addEventListener('click', async e => {
   if (a === 'forgetKey') { if (confirm('删除「' + t.dataset.name + '」保存在本机的密钥？')) act({cmd: 'forgetKey', account: t.dataset.id}); return; }
   if (a === 'skipData') { if (confirm('不使用「' + t.dataset.name + '」对应的数据？相关分析会缩小范围，并在论文中说明。')) act({cmd: 'skipData', id: runId, need: t.dataset.id}); return; }
   if (a === 'openRaw') return act({cmd: 'open', id: runId, path: '01_Raw_Data'});
-  if (a === 'gitSync') return act({cmd: 'gitSync'});
+  if (a === 'gitSync') return act({cmd: 'gitSync', all: true});
   if (a === 'syncOnOff') return act({cmd: 'settings', github_sync: t.checked});
   if (a === 'openSync') { e.preventDefault(); return act({cmd: 'openSync', to: t.dataset.to}); }
   if (a === 'repo') return act({cmd: 'repo', repo: $('#repo').value});

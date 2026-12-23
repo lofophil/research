@@ -8,14 +8,30 @@ import sys, os, json, csv, hashlib, time
 from pathlib import Path
 from datetime import datetime, timezone
 RUN = "R-20261220-225634"
+
+
+def _root():
+    """Project root: the first folder at or above the working folder or this file that holds the protocol and the data."""
+    for d in [Path.cwd(), *Path.cwd().parents, *Path(__file__).resolve().parents]:
+        if (d / "00_Requirements" / RUN).is_dir() and (d / "02_Processed_Data" / RUN).is_dir():
+            return d
+    raise SystemExit("project root not found")
+
+
+if os.environ.get("AIP_OUT"):
+    os.environ["AIP_OUT"] = str(Path(os.environ["AIP_OUT"]).resolve())
+os.chdir(_root())
 CODE = Path("04_Code") / RUN / "experiments"
 DATACODE = Path("04_Code") / RUN / "data"
 DATA = Path("02_Processed_Data") / RUN
 RAW = Path("01_Raw_Data")
 REQ = Path("00_Requirements") / RUN
-RES = Path("08_Results") / RUN / "experiments"
+# AIP_OUT: a new, empty folder that receives everything a re-run writes (tables, figures and working files).
+AIP_OUT = os.environ.get("AIP_OUT")
+RES = Path(AIP_OUT) if AIP_OUT else Path("08_Results") / RUN / "experiments"
 TAB = RES / "tables"
-WORK = Path("12_Logs") / RUN / "scratch/experiment"
+WORK = RES / "_work" if AIP_OUT else Path("12_Logs") / RUN / "scratch/experiment"
+FIG = RES / "figures" if AIP_OUT else Path("05_Images") / RUN / "figures"
 THRESH = RES / "thresholds.json"
 FORMULA = RES / "formula_freeze.json"
 FREEZE = RES / "code_freeze.json"
