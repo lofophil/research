@@ -106,7 +106,7 @@
   "AI_Workflow/05_Management/02_Task_Registry/run_schema.md": "8891108b0f13585cd5c5114493da63c9d36ff817",
   "AI_Workflow/05_Management/04_Quality_Standards/质量与验收标准.md": "501f1a5e72f0384e2d07602ef7bac5d4c9af0c3b",
   "AI_Workflow/05_Management/05_Permission_Policies/权限矩阵.md": "f290e69b4aeea5d703ef8971301af3614d634345",
-  "projects/05_C_Factor/README.md": "d5a2c1041c6cbde6a389b5bb15c4bd67cc655846",
+  "projects/05_C_Factor/README.md": "73ba6f1dab808660801ffb81ea6126f55cf47cae",
   "projects/05_C_Factor/figures/region_cover_bias.png": "d4f6de09b8c333c05c9ebef7b4a607bbbab19f5f",
   "projects/05_C_Factor/figures/region_erosion.png": "a4a808d33e864f5021ed75f76ed840081f5818b0",
   "projects/05_C_Factor/figures/region_suitability.png": "4560ed866dcb9200ca2bd49bde71d94acaeba798",
@@ -196,7 +196,7 @@
   "projects/05_C_Factor/code/R-20261220-225634/experiments/splice.py": "721baec9fdd775a524ff37c11544308b289d1927",
   "projects/05_C_Factor/code/R-20261220-225634/experiments/stats.py": "e3c67e5ceacb082242dc661f29f00f4118006ee1",
   "projects/05_C_Factor/code/R-20261220-225634/experiments/thirty.py": "eb8dd3e086498107851ec442873fa9c75f264503",
-  "projects/05_C_Factor/records/R-20261220-225634.md": "7e00412dada732fb4a8bbc225bedeb2aecf0525d",
-  "README.md": "5b7851a22bb2dbe044e01e3c40bf8899807f4a54"
+  "projects/05_C_Factor/records/R-20261220-225634.md": "063138acaef49a0e09f5d6a8f9caffe0a6862ca5",
+  "README.md": "0748d2969363672382a0c8d0a88fe5b7cec4c941"
  }
 }
