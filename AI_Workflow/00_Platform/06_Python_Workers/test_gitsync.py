@@ -6,7 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_pipeline import common, pipeline, FakeAgent
 import os, publisher, keys, gitsync
 
-REPO, SITE = 'phil/research', 'ozatlas/ozatlas.github.io'
+REPO, SITE, COURSE = 'phil/research', 'ozatlas/ozatlas.github.io', 'lofophil/course'
 BRIEF = '''# 立项书：甲研究
 
 ## 1 核心问题
@@ -62,10 +62,11 @@ class Git:
     """Blobs, trees, commits and one branch per repository, close enough to GitHub's Git data API."""
     def __init__(self):
         self.repos, self.log, self.fail, self.n = {}, [], None, 0
-        for r in (REPO, SITE):
+        for r in (REPO, SITE, COURSE):
             self.repos[r] = dict(blobs={}, trees={'t0': {}}, commits={'c0': 't0'}, head='c0', authors=[])
         self.put(REPO, 'README.md', b'# research')
         self.put(SITE, 'index.html', b'home')
+        self.put(COURSE, 'README.md', b'# course')
 
     def put(self, repo, path, data):
         g = self.repos[repo]
@@ -93,11 +94,19 @@ class Git:
         ok = lambda o: (200, json.dumps(o).encode())
         self.log.append((method, url, headers))
         repo = '/'.join(url.split('/repos/')[1].split('/')[:2])
+        if repo not in self.repos:
+            return 404, b'{"message":"Not Found"}'
         rest, g = url.split(repo, 1)[1], self.repos[repo]
         if self.fail and self.fail in url and method != 'GET':
             return 422, b'{"message":"nope"}'
         if rest == '':
             return ok(dict(default_branch='main', permissions=dict(push=True)))
+        if g.get('empty') and method == 'PUT' and rest == '/contents/README.md':
+            g['empty'] = False
+            self.put(repo, 'README.md', base64.b64decode(body['content']))
+            return ok({})
+        if g.get('empty'):
+            return 409, b'{"message":"Git Repository is empty."}'
         if rest.startswith('/git/ref/heads/'):
             return ok(dict(object=dict(sha=g['head'])))
         if method == 'GET' and rest.startswith('/git/commits/'):
@@ -144,6 +153,7 @@ class GitSyncTest(unittest.TestCase):
             common.run_path(s['id']).unlink()
         gitsync.STATUS.unlink(missing_ok=True)
         gitsync.APP_STATUS.unlink(missing_ok=True)
+        gitsync.COURSE_STATUS.unlink(missing_ok=True)
         for f in gitsync.EN.glob('*.json'):
             f.unlink()
         self.calls, self.reply = [], self.good
@@ -151,7 +161,7 @@ class GitSyncTest(unittest.TestCase):
         agent_cli.invoke = lambda *a, **k: (self.calls.append((a, k)), dict(text=self.reply(a[1]), seconds=1, usage={}))[1]
         self.git = publisher.TRANSPORT = Git()
         keys.secret, keys.bound = (lambda s: 'test-key-' + s), (lambda s: True)
-        common.save_settings(dict(research_repo=REPO, github_sync=True, software_sync=True))
+        common.save_settings(dict(research_repo=REPO, github_sync=True, software_sync=True, course_sync=True))
         (common.ROOT / 'Readme.md').write_text('说明', encoding='utf-8')
         s = self.run_ = pipeline.new_run('R', '同步测试')
         self.base = common.ROOT / s['project']
@@ -254,15 +264,57 @@ class GitSyncTest(unittest.TestCase):
         gitsync.sync_software()
         self.assertEqual(self.git.repos[SITE]['head'], head)  # nothing new, no commit
         files = gitsync.build_repo()
-        self.assertFalse([p for p in files if '02_Software' in p or '07_AI_App' in p or 'AI_App' in p])
+        self.assertFalse([p for p in files if '02_Software' in p or '07_AI_App' in p or 'AI_App' in p or '08_AI_Course' in p])
+
+    def test_course_repository(self):
+        home = common.ROOT / '08_AI_Course'
+        for rel, text in (('README.md', '# AI Course'), ('engine/course.py', 'print(1)'), ('skills/README.md', '来源'), ('skills/other.md', 'PRIVATE'), ('studio/model.py', 'PRIVATE'), ('runs/x.json', 'PRIVATE'), ('config/studio.json', '{}')):
+            (home / rel).parent.mkdir(parents=True, exist_ok=True)
+            (home / rel).write_text(text, encoding='utf-8')
+        self.git.put(COURSE, 'courses/item-e/README.md', b'published at H2')
+        self.published('E')
+        others = [self.git.repos[r]['head'] for r in (REPO, SITE)]
+        out = gitsync.sync_course()
+        self.assertEqual((out['error'], out['repo']['skipped']), (None, []))
+        tree = self.git.tree(COURSE)
+        self.assertTrue({'README.md', 'workflow/README.md', 'workflow/engine/course.py', 'workflow/skills/README.md', 'workflow/config/course.json', 'workflow/config/studio.json'} <= set(tree))
+        self.assertFalse(any(b'PRIVATE' in self.git.file(COURSE, k) for k in tree))
+        self.assertEqual(self.git.file(COURSE, 'courses/item-e/README.md'), b'published at H2')
+        self.assertIn('https://ozatlas.github.io/courses/item-e/', self.git.file(COURSE, 'README.md').decode())
+        head = self.git.repos[COURSE]['head']
+        gitsync.sync_course()
+        self.assertEqual((self.git.repos[COURSE]['head'], [self.git.repos[r]['head'] for r in (REPO, SITE)]), (head, others))
+        self.git.repos[COURSE] = dict(blobs={}, trees={'t0': {}}, commits={'c0': 't0'}, head='c0', authors=[], empty=True)  # made without a README
+        self.assertIsNone(gitsync.sync_course()['error'])
+        self.assertIn(b'## Courses', self.git.file(COURSE, 'README.md'))
+        self.assertIn('workflow/engine/course.py', self.git.tree(COURSE))
+        del self.git.repos[COURSE]  # Phil has not made it yet
+        out = gitsync.sync_course()
+        self.assertIn('请先新建这个库', out['error'])
+        self.assertTrue(out['last_ok'])
+
+    def test_the_right_to_write_is_really_asked_for(self):
+        real, answer = self.git, {}
+
+        def git(method, url, body, data, headers):
+            if method == 'POST' and url.endswith('/git/blobs') and body == {}:
+                return answer['status'], json.dumps(dict(message=answer['text'])).encode()
+            return real(method, url, body, data, headers)
+        publisher.TRANSPORT = git
+        for status, text, right in ((422, 'Validation Failed', True), (409, 'Git Repository is empty.', True), (403, 'Resource not accessible by personal access token', False)):
+            answer.update(status=status, text=text)
+            self.assertEqual(publisher.writable(COURSE), right)
+        with self.assertRaisesRegex(ValueError, 'lofophil/course.*Repository access'):
+            publisher.call('github', 'POST', publisher.gh(COURSE + '/git/blobs'), {})
 
     def test_each_update_has_its_own_switch_and_time(self):
         started, old = [], gitsync.trigger
         gitsync.trigger = lambda part: started.append(part) or True
         try:
-            self.assertEqual(gitsync.kick(), ['paper', 'app'])
+            self.assertEqual(gitsync.kick(), ['paper', 'app', 'course'])
             gitsync.sync()
-            self.assertEqual((gitsync.due('paper'), gitsync.due('app'), gitsync.kick()), (False, True, ['app']))
+            gitsync.sync_course()
+            self.assertEqual((gitsync.due('paper'), gitsync.due('app'), gitsync.due('course'), gitsync.kick()), (False, True, False, ['app']))
             common.save_settings(dict(software_sync=False))
             self.assertEqual((gitsync.kick(), gitsync.ready('paper'), gitsync.view('app')['on'], gitsync.view()['on']), ([], True, False, True))
         finally:

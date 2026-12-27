@@ -269,6 +269,22 @@ class DownloadTest(unittest.TestCase):
         self.assertEqual(downloader.needs(self.base, data), [])
 
 
+    def test_the_window_for_a_key_really_opens(self):
+        """Starts keys.py exactly as the button does, up to the first question; the screen is replaced, nothing is stored."""
+        import subprocess
+        code = """import sys, runpy, tkinter
+from tkinter import simpledialog
+class Screen:
+    def __getattr__(self, name): return lambda *a, **k: 100
+tkinter.Tk = Screen
+simpledialog.askstring = lambda title, text, **k: print('ASKED', title)
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name='__main__')"""
+        import keys as k
+        for service in ('social', 'youtube', 'data:earthdata'):
+            r = subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8', '-c', code, k.__file__, service], capture_output=True, text=True, encoding='utf-8', env=os.environ, timeout=30)
+            self.assertIn('ASKED', r.stdout, service + r.stderr)
+
     def test_format_of_a_key(self):
         import base64
         b = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip('=')

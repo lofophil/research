@@ -1,6 +1,6 @@
 """Keys live only in the Windows Credential Manager of the current user.
 
-`python keys.py social|github|research|data:<account>` opens a local prompt where Phil types the key. The key never passes
+`python keys.py social|github|research|youtube|data:<account>` opens a local prompt where Phil types the key. The key never passes
 through the workbench page, n8n, Paperclip, a command line, a run record or an AI prompt."""
 import os, sys, re, json, base64
 from pathlib import Path
@@ -8,7 +8,8 @@ from datetime import datetime
 
 NAMES = {'social': ('AIWF/Socialync', 'OzAtlas/Socialync', 'Socialync API 密钥'),
          'github': ('AIWF/GitHub', 'OzAtlas/GitHub', '网站 GitHub 令牌（ozatlas 组织，ozatlas.github.io 的 Contents 读写）'),
-         'research': ('AIWF/GitHub-Research', 'AIWF/GitHub-Research', '科研 GitHub 令牌（科研代码库所在账号，Contents 读写）')}
+         'research': ('AIWF/GitHub-Research', 'AIWF/GitHub-Research', '科研 GitHub 令牌（科研代码库所在账号，Contents 读写）'),
+         'youtube': ('AIWF/YouTube', 'AIWF/YouTube', 'YouTube 频道授权')}  # one JSON text: OAuth client, refresh token, channel (youtube.py)
 DATA = re.compile(r'data:[a-z0-9][a-z0-9-]{0,60}')  # data accounts: agents.json → data_accounts, or added on the workbench
 
 
@@ -118,7 +119,21 @@ def title(service):
     return f'{a["name"]} 的密钥\n只会发送给：{"、".join(a["hosts"])}' + (f'\n{a["hint"]}' if a.get('hint') else '') + ('\n需要用户名和密码的网站请填写 用户名:密码' if a.get('custom') and a['auth'] == 'basic' else '')
 
 
+def front(root):
+    """The questions belong to an invisible window in the middle of the screen that stays on top, so they open in front of the workbench."""
+    root.title('AI Workflow')
+    root.geometry(f'1x1+{root.winfo_screenwidth() // 2 - 200}+{root.winfo_screenheight() // 3}')
+    root.attributes('-topmost', True, '-alpha', 0.0)
+    root.update()
+    root.lift()
+    root.focus_force()
+
+
 def prompt(service):
+    sys.path.insert(0, str(Path(__file__).resolve().parent))  # started with -I, Python does not look beside this file
+    if service == 'youtube':  # Phil signs in at Google instead of typing a key
+        import youtube
+        return youtube.bind()
     account = None
     if service not in NAMES:
         import downloader
@@ -127,8 +142,7 @@ def prompt(service):
     from tkinter import simpledialog, messagebox
     text = title(service)
     root = tk.Tk()
-    root.withdraw()
-    root.attributes('-topmost', True)
+    front(root)
     while True:
         value = simpledialog.askstring('AI Workflow · 绑定账号', text + '\n\n只保存到当前 Windows 用户的凭据管理器。取消则不做改变。', show='*', parent=root)
         value = clean(value or '', account)

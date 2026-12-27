@@ -1,5 +1,6 @@
 """Publishing connectors: Socialync (YouTube, X, Facebook, Instagram, TikTok), GitHub code repository,
-GitHub Release and the OzAtlas website.
+GitHub Release and the OzAtlas website. AI Course sends its full episodes to YouTube directly (youtube.py), because Socialync
+only takes videos up to three minutes, and its short videos to the other platforms through Socialync.
 
 Nothing is sent unless Phil ticked the channel at H2. The approval freezes the exact text and SHA-256 of every file;
 publish_run() re-checks them against the archived copy in 11_Products. New products only add new paths. A revision that
@@ -13,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit, quote
 from common import ROOT, registry, settings, load_run, edit_run, list_runs, projects, product_dir, OWN, now, safe, sha, read_json, file_lock, RUNS, REGISTRY
 import keys
+import youtube
 
 PLATFORM = {'youtube': 'youtube', 'x': 'twitter', 'facebook': 'facebook', 'instagram': 'instagram', 'tiktok': 'tiktok'}
 SOCIAL = tuple(PLATFORM)
@@ -20,7 +22,7 @@ ORDER = ('github', 'release', 'website') + SOCIAL
 PRIVACY = ('PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'FOLLOWER_OF_CREATOR', 'SELF_ONLY')
 PUBLIC_DIRS = ('04_Code', '05_Images', '08_Results', '09_Documents')
 DONE = ('SCHEDULED', 'SUBMITTED', 'ONLINE', 'DRYRUN')
-SECRET = re.compile(r'sk-[A-Za-z0-9_-]{16,}|sk_(?:live|test)_\w{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY')
+SECRET = re.compile(r'sk-[A-Za-z0-9_-]{16,}|sk_(?:live|test)_\w{8,}|GOCSPX-[\w-]{20,}|1//[\w-]{40,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY')
 TEXT = ('.md', '.txt', '.py', '.json', '.csv', '.html', '.css', '.js', '.yml', '.yaml', '.toml', '.cs', '.xaml', '.bib', '.ps1', '.ipynb')
 GIT_LOCK = REGISTRY / 'sync/github.lock'  # one writer at a time: approved publishing and gitsync.py share the repositories
 REPO = re.compile(r'[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}')
@@ -40,7 +42,18 @@ def app_publishing():
 def places(s):
     """(channels, their names) for this run."""
     pub = registry()['publishing']
-    return (pub['app']['channels'], {**pub['channel_names'], **pub['app']['channel_names']}) if s.get('flow') == 'app' else (pub['channels'][s['line']], pub['channel_names'])
+    own = pub.get(s.get('flow')) if s.get('flow') in ('app', 'course') else None
+    return (own['channels'], {**pub['channel_names'], **own['channel_names']}) if own else (pub['channels'][s['line']], pub['channel_names'])
+
+
+def direct(s, ch):
+    """Full episodes go to YouTube itself; everything else that is social goes through Socialync."""
+    return ch == 'youtube' and s.get('flow') == 'course'
+
+
+def order(s):
+    """The page of a course links to its videos, so they come first."""
+    return ('youtube', 'github', 'website', *(c for c in SOCIAL if c != 'youtube')) if s.get('flow') == 'course' else ORDER
 
 
 def software_before(s, slug=None):
@@ -123,6 +136,8 @@ def call(service, method, url, body=None, data=None, content=None, idem=None, mi
     if not 200 <= status < 300:
         err = obj.get('error') if isinstance(obj, dict) else None
         detail = (err.get('message') or err.get('code')) if isinstance(err, dict) else obj.get('message') if isinstance(obj, dict) else ''
+        if status == 403 and 'personal access token' in str(detail):
+            raise ValueError(f'令牌没有写入 {"/".join(u.path.split("/repos/", 1)[-1].split("/")[:2])} 的权限。请在 GitHub → Settings → Developer settings → Fine-grained tokens 中打开现在绑定的令牌，在 Repository access 中加入这个库，Contents 选 Read and write')
         raise (Unknown if status in (500, 502, 504) and method != 'GET' else ValueError)(f'平台返回 HTTP {status}：{str(detail or "")[:200]}')
     return obj
 
@@ -231,7 +246,7 @@ def preview(s):
                     need(text, f'{it.get("key")} 缺少 {item["name"]} 文案')
                     need(ch != 'x' or len(text) <= 280, f'{it.get("key")} 的 X 文案超过 280 字符')
                     need(ch != 'youtube' or 1 <= len(str(t.get('title', ''))) <= 100, f'{it.get("key")} 的 YouTube 标题需 1–100 字符')
-                    item['posts'].append(dict(key=str(it.get('key')), title=t.get('title'), text=text, file=rel, sha256=sha(p)))
+                    item['posts'].append(dict(key=str(it.get('key')), title=t.get('title'), text=text, file=rel, sha256=sha(p), **(dict(tags=[str(x) for x in t.get('tags') or []]) if direct(s, ch) else {})))
                 need(item['posts'], f'posts.json 中没有 {item["name"]} 的内容')
             else:
                 need(re.fullmatch(r'[a-z0-9][a-z0-9-]{2,60}', slug), 'manifest.json 的 slug 无效')
@@ -265,6 +280,13 @@ def preview(s):
                     need(tag not in used, f'版本 {ver} 已经发布过。改动后请提高版本号')
                     item.update(repo=repo_, tag=tag, title=f'{str(man.get("title_en") or slug)[:100]} {ver}', url=f'https://github.com/{repo_}/releases/tag/{tag}')
                     pairs = [(r, r.split('/')[-1]) for r in rels]
+                elif ch == 'github' and s.get('flow') == 'course':
+                    folder = f'09_Documents/{run}/course/github/'
+                    rels = _expand(s, [folder], [folder])
+                    need(folder + 'README.md' in rels, '缺少 course 库的 README.md')
+                    home = pub['course']['repo']
+                    item.update(repo=home, prefix=f'courses/{slug}/', url=f'https://github.com/{home}/tree/HEAD/courses/{slug}')
+                    pairs = [(r, r[len(folder):]) for r in rels]
                 elif ch == 'github':
                     need(repo, '尚未设置科研代码库（模型与环境 → 发布账号）')
                     rels = _expand(s, man.get('repo_files', []), own)
@@ -322,7 +344,7 @@ def carry(s, plan):
         return {k: v for k, v in dict(copy.deepcopy(old), channels=kept).items() if k != 'dispatch'} if kept else None
     channels = {**copy.deepcopy(kept), **plan['channels']}
     return dict({k: old[k] for k in ('profile', 'tiktok_privacy', 'accounts') if k in old}, **dict(
-        plan, metrics=copy.deepcopy(old.get('metrics') or []), channels={c: channels[c] for c in ORDER if c in channels}))
+        plan, metrics=copy.deepcopy(old.get('metrics') or []), channels={c: channels[c] for c in order(s) if c in channels}))
 
 
 def selection(s, q):
@@ -334,8 +356,10 @@ def selection(s, q):
     for ch in chosen:
         need(not items[ch]['problem'], f'{items[ch]["name"]}：{items[ch]["problem"]}')
     if not dry():
-        if set(chosen) & set(SOCIAL):
+        if any(c in SOCIAL and not direct(s, c) for c in chosen):
             keys.secret('social')
+        if any(direct(s, c) for c in chosen):
+            youtube.account()
         for ch in set(chosen) - set(SOCIAL):
             keys.secret(github_key(items[ch]['repo']))
     if 'website' in chosen:
@@ -346,7 +370,7 @@ def selection(s, q):
     social = [c for c in chosen if c in SOCIAL]
     if social:
         profile = str(q.get('profile') or '')
-        need(re.fullmatch(r'[A-Za-z0-9_-]{1,128}', profile), '请选择 Socialync 资料组')
+        need(all(direct(s, c) for c in social) or re.fullmatch(r'[A-Za-z0-9_-]{1,128}', profile), '请选择 Socialync 资料组')
         try:
             start = datetime.fromisoformat(str(q.get('start')).replace('Z', '+00:00'))
             need(start.tzinfo, '')
@@ -357,7 +381,9 @@ def selection(s, q):
         need(1 <= gap <= 720, '每集间隔需在 1–720 小时之间')
         need('tiktok' not in social or q.get('tiktok_privacy') in PRIVACY, '请选择 TikTok 可见范围')
         plan.update(profile=profile, tiktok_privacy=q.get('tiktok_privacy'), accounts=q.get('accounts') or {})
-    for ch in [c for c in ORDER if c in chosen]:
+        if any(direct(s, c) for c in social):
+            plan['youtube'] = youtube.channel()
+    for ch in [c for c in order(s) if c in chosen]:
         it = items[ch]
         it.pop('problem')
         for n, p in enumerate(it['posts']):
@@ -414,6 +440,38 @@ def send_social(s, ch, c, save):
     c['state'] = 'SCHEDULED'
 
 
+def send_youtube(s, ch, c, save):
+    """Episodes that are already there are never sent again, also when a later one failed."""
+    account = s['publish'].get('youtube') or {}
+    for p in c['posts']:
+        if p.get('post'):
+            continue
+        need(datetime.fromisoformat(p['when'].replace('Z', '+00:00')) > datetime.now(timezone.utc) + timedelta(minutes=15), f'{p["key"]} 的发布时间已过或太近，请重新设置时间')
+        try:
+            video = youtube.upload(frozen(s, p), p['title'], p['text'], p.get('tags'), p['when'], account.get('id'))
+        except youtube.Unknown as e:
+            raise Unknown(str(e)) from None
+        p.update(post=video, url=f'https://www.youtube.com/watch?v={video}', status='scheduled')
+        save()
+    c['state'] = 'SCHEDULED'
+
+
+def video_list(s, chinese):
+    """The links that replace <!-- VIDEOS --> on the page of a course."""
+    import html
+    plan, before = s['publish']['channels'].get('youtube'), online(s).get('youtube')
+    need(not plan or all(p.get('post') for p in plan['posts']), '视频尚未发布成功，网站页面稍后再发')
+    c = plan or before
+    if not c:
+        return '<p>视频即将在 OzAtlas 的 YouTube 频道发布。</p>' if chinese else '<p>The videos will be published on the OzAtlas YouTube channel.</p>'
+    rows = []
+    for p in c['posts']:
+        t = datetime.fromisoformat(p['when'].replace('Z', '+00:00'))
+        soon = '' if t < datetime.now(timezone.utc) else f'（{t.year} 年 {t.month} 月 {t.day} 日起）' if chinese else f' (from {t.day} {t:%B %Y})'
+        rows.append(f'<li><a href="{html.escape(p["url"])}">{html.escape(str(p["title"]))}</a>{soon}</li>')
+    return '<ul class="videos">' + ''.join(rows) + '</ul>'
+
+
 def gh(path, host='api'):
     return f'https://{host}.github.com/repos/{path}'
 
@@ -428,6 +486,32 @@ def author(repo):
     return dict(name='AI Workflow', email=f'{owner}@users.noreply.github.com')
 
 
+def writable(repo):
+    """Whether the token itself may write. For a public repository GitHub shows the rights of the account, not of the token, so an
+    empty request is sent that can never create anything: refused as forbidden, or refused as incomplete."""
+    try:
+        call('github', 'POST', gh(f'{repo}/git/blobs'), {})
+    except ValueError as e:
+        return any(x in str(e) for x in ('HTTP 422', 'HTTP 409'))
+    return True
+
+
+def newest(repo, branch):
+    """The last commit of the branch. A repository that Phil has just made without a README has none and takes no tree; it gets
+    a one-line README first, which the first update then replaces."""
+    where = gh(f'{repo}/git/ref/heads/{quote(branch)}')
+    try:
+        head = call('github', 'GET', where, missing_ok=True)
+    except ValueError as e:
+        if 'HTTP 409' not in str(e):
+            raise
+        who = author(repo)
+        call('github', 'PUT', gh(f'{repo}/contents/README.md'), dict(message='First commit', content=base64.b64encode(f'# {repo.split("/")[1]}\n'.encode()).decode(), branch=branch, author=who, committer=who))
+        head = call('github', 'GET', where, missing_ok=True)
+    need(head, f'{repo} 没有分支 {branch}，请在 GitHub 上检查')
+    return head['object']['sha']
+
+
 def commit_files(*args):
     with file_lock(GIT_LOCK, timeout=600):
         return _commit_files(*args)
@@ -436,12 +520,11 @@ def commit_files(*args):
 def _commit_files(repo, branch, folders, files, message, marker):
     """One atomic commit. files = {path: data}, all inside folders. A new product only adds paths. A later version of the same
     run replaces exactly the files of its earlier version, and only while they are unchanged on GitHub. Repeating is a no-op."""
-    info = call('github', 'GET', gh(repo))
+    info = call('github', 'GET', gh(repo), missing_ok=True)
+    need(info, f'GitHub 上没有 {repo}，或令牌看不到它。请先新建这个库，或把它加进令牌的库列表')
     need((info.get('permissions') or {}).get('push'), f'令牌没有写入 {repo} 的权限')
     branch = branch or info['default_branch']
-    head = call('github', 'GET', gh(f'{repo}/git/ref/heads/{quote(branch)}'), missing_ok=True)
-    need(head, f'{repo} 还没有首个提交，请先在 GitHub 初始化仓库')
-    parent = head['object']['sha']
+    parent = newest(repo, branch)
     base = call('github', 'GET', gh(f'{repo}/git/commits/{parent}'))['tree']['sha']
     listing = call('github', 'GET', gh(f'{repo}/git/trees/{base}?recursive=1'))
     need(not listing.get('truncated'), f'{repo} 文件太多，无法核对')
@@ -480,6 +563,8 @@ def send_files(s, ch, c, save):
             rel = s['publish']['channels'].get('release', {})
             need(rel.get('download'), '下载包尚未发布成功，网站页面稍后再发')
             data = data.replace(b'{{DOWNLOAD_URL}}', rel['download'].encode())
+        if site and f['dest'].endswith('.html') and b'<!-- VIDEOS -->' in data:
+            data = data.replace(b'<!-- VIDEOS -->', video_list(s, f['dest'].startswith('zh/')).encode())
         files[site_path(c['prefix'], f['dest']) if site else c['prefix'] + f['dest']] = data
     version = len(s.get('revisions') or []) + 1
     r = commit_files(c['repo'], registry()['publishing']['site_branch'] if site else None, [c['prefix']] + (['zh/' + c['prefix']] if site else []), files,
@@ -517,7 +602,7 @@ def publish_run(run_id):
             with edit_run(run_id) as live:
                 live['publish'] = s['publish']
 
-        for ch in [c for c in ORDER if c in s['publish']['channels']]:
+        for ch in [c for c in order(s) if c in s['publish']['channels']]:
             c = s['publish']['channels'][ch]
             if c['state'] == 'SENDING':
                 c.update(state='UNKNOWN', error='上次发布中断，结果未知，请先到平台核对')
@@ -531,7 +616,7 @@ def publish_run(run_id):
                         frozen(s, f)
                     c['state'] = 'DRYRUN'
                 else:
-                    (send_social if ch in SOCIAL else send_release if ch == 'release' else send_files)(s, ch, c, save)
+                    (send_youtube if direct(s, ch) else send_social if ch in SOCIAL else send_release if ch == 'release' else send_files)(s, ch, c, save)
                 c['finished'] = now()
             except Unknown as e:
                 c.update(state='UNKNOWN', error=str(e)[:400])
@@ -582,7 +667,15 @@ def sync_metrics(papers=False):
             if c['state'] not in ('SCHEDULED', 'SUBMITTED', 'ONLINE'):
                 continue
             try:
-                if ch in SOCIAL:
+                if direct(s, ch):
+                    seen = youtube.look([p['post'] for p in c['posts'] if p.get('post')])
+                    for p in c['posts']:
+                        v = seen.get(p.get('post')) or {}
+                        p['status'] = '已公开' if v.get('privacy') == 'public' else v.get('why') or v.get('state') or '在 YouTube 上找不到'
+                    row['youtube_views'] = sum(v['views'] for v in seen.values())
+                    if c['posts'] and all((seen.get(p.get('post')) or {}).get('privacy') == 'public' for p in c['posts']):
+                        c['state'] = 'ONLINE'
+                elif ch in SOCIAL:
                     states = []
                     for p in c['posts']:
                         if p.get('post'):
@@ -602,7 +695,7 @@ def sync_metrics(papers=False):
                     row['repo_views_14d'] = r.get('count')
             except Exception as e:
                 errors.append(f'{c["name"]}：{str(e)[:160]}')
-        if plan.get('profile') and any(plan['channels'][c]['state'] in ('SCHEDULED', 'ONLINE') for c in SOCIAL if c in plan['channels']):
+        if plan.get('profile') and any(plan['channels'][c]['state'] in ('SCHEDULED', 'ONLINE') for c in SOCIAL if c in plan['channels'] and not direct(s, c)):
             try:
                 row['social_account_30d'] = call('social', 'GET', f'{social_base()}/analytics?profileId={plan["profile"]}&days=30&breakdown=by_platform')
             except Exception as e:
@@ -623,6 +716,12 @@ def connections():
     """Non-secret account information for the workbench."""
     out = dict(social=dict(bound=keys.bound('social')), github=dict(bound=keys.bound('github') or keys.bound('research')))
     pub = registry()['publishing']
+    out['youtube'] = dict(bound=keys.bound('youtube'))
+    if out['youtube']['bound']:
+        try:
+            out['youtube'].update(ok=True, channel=youtube.check()['title'])
+        except Exception as e:
+            out['youtube'].update(ok=False, error=(str(e) if isinstance(e, ValueError) else type(e).__name__)[:300])
     if out['social']['bound']:
         try:
             me = call('social', 'GET', social_base() + '/me')
@@ -636,10 +735,13 @@ def connections():
             out['social'].update(ok=False, error=str(e)[:300])
     if out['github']['bound']:
         out['github']['repos'] = {}
-        for repo in dict.fromkeys(filter(None, [settings().get('research_repo') or pub['research_repo'], pub['site_repo'], pub['software_release_repo'], pub['app']['repo']])):
+        for repo in dict.fromkeys(filter(None, [settings().get('research_repo') or pub['research_repo'], pub['site_repo'], pub['software_release_repo'], pub['app']['repo'], pub['course']['repo']])):
             try:
-                r = call('github', 'GET', gh(repo))
-                out['github']['repos'][repo] = '可写入' if (r.get('permissions') or {}).get('push') else '没有写入权限'
+                r = call('github', 'GET', gh(repo), missing_ok=True)
+                if not r:
+                    out['github']['repos'][repo] = '还没有这个库，或令牌看不到它'
+                    continue
+                out['github']['repos'][repo] = '可写入' if (r.get('permissions') or {}).get('push') and writable(repo) else '没有写入权限：请在 GitHub 的令牌设置中把这个库加入 Repository access'
             except Exception as e:
                 out['github']['repos'][repo] = str(e)[:160]
     return out

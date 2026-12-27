@@ -1,6 +1,6 @@
 'use strict';
 /* AI Workflow 4 workbench. Talks to studio.py through the WebView2 host (one JSON request per message). */
-let D = null, page = 'home', runId = '', detailData = null, lineChoice = 'E', docTab = 0, filter = 'ALL', seq = 0;
+let D = null, page = 'home', runId = '', detailData = null, docTab = 0, filter = 'ALL', seq = 0;
 const pending = new Map();
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -11,7 +11,7 @@ const STEP = {pending: '未开始', running: '进行中', done: '完成', failed
 const EXEC = {claude: 'Claude Code', codex: 'Codex', cross: '审查平台随制作方而定', local: '本机程序', phil: 'Phil'};
 const PUB = {PENDING: '等待 n8n 执行', SENDING: '发布中', SCHEDULED: '已排期', SUBMITTED: '已提交，待核对上线', ONLINE: '已上线', FAILED: '失败，可重试', UNKNOWN: '结果未知，请先核对', DRYRUN: '演练'};
 const SOCIAL = ['youtube', 'x', 'facebook', 'instagram', 'tiktok'];
-let conns = null, flowState = null, lastView = '', putNote = '', composing = false, newRefs = [];
+let conns = null, flowState = null, lastView = '', putNote = '', composing = false;
 const PROV = {claude: 'Claude', codex: 'Codex', local: '本机'};
 
 const host = window.chrome && window.chrome.webview;
@@ -80,43 +80,27 @@ function keepForm(draw) {
 }
 function render() {
   if (!D) return;
-  const nav = [['home', '首页'], ['runs', '全部运行'], ['flow', '课程流水线'], ['budget', '额度规划'], ['roles', '角色团队'], ['accounts', '数据账号'], ['settings', '模型与环境']];
+  const nav = [['home', '首页'], ['runs', '全部运行'], ['flow', '旧流程（参考）'], ['budget', '额度规划'], ['roles', '角色团队'], ['accounts', '数据账号'], ['settings', '模型与环境']];
   const w = waiting().length;
-  $('#side').innerHTML = `<div class="brand">AI Workflow 4<span>课程 智能体工作室</span></div>` +
-    nav.map(([k, t]) => `<button data-go="${k}" class="${page === k || (page === 'run' && k === 'runs') ? 'on' : ''}">${t}${k === 'home' && w ? `<span class="count">${w}</span>` : ''}</button>`).join('') + '<button data-act="openPaper">AI Paper · 科研论文 ↗</button><button data-act="openSoftware">AI App · 软件 ↗</button>' +
+  $('#side').innerHTML = `<div class="brand">AI Workflow 4<span>总控台</span></div>` +
+    nav.map(([k, t]) => `<button data-go="${k}" class="${page === k || (page === 'run' && k === 'runs') ? 'on' : ''}">${t}${k === 'home' && w ? `<span class="count">${w}</span>` : ''}</button>`).join('') + '<button data-act="openPaper">AI Paper · 科研论文 ↗</button><button data-act="openSoftware">AI App · 软件 ↗</button><button data-act="openCourse">AI Course · 课程 ↗</button>' +
     `<div class="foot">版本 ${esc(D.version)}<br>你只做两件事：确认方向（H1），验收成品并选择发布渠道（H2）。</div>`;
-  const titles = {home: '首页', runs: '全部运行', flow: '课程流水线', budget: '额度规划', roles: '角色团队', accounts: '数据账号', settings: '模型与环境', run: '运行详情'};
+  const titles = {home: '首页', runs: '全部运行', flow: '旧流程（参考）', budget: '额度规划', roles: '角色团队', accounts: '数据账号', settings: '模型与环境', run: '运行详情'};
   const sv = D.services, up = Object.values(sv).filter(Boolean).length;
   $('#bar').innerHTML = `<div class="title">${titles[page]}</div><span class="small muted">Claude ${D.usage.claude.window}/${D.usage.claude.window_cap} · Codex ${D.usage.codex.window}/${D.usage.codex.window_cap} 次（${D.budget.window_hours} 小时）</span><a data-go="settings" class="small">平台 ${up}/3 在线</a><button data-act="refresh">刷新</button>`;
   keepForm(() => { $('#content').innerHTML = ({home, runs: runList, flow, budget: budgetPage, roles: roleList, accounts: accountsPage, settings: settingsPage, run: runPage})[page](); });
 }
 
 /* ---------------------------------------------------------------- home */
-function projectOptions(k) {
-  if (k === 'auto') return '<option value="">（按问题自动选择流程，使用该流程第一个项目）</option>';
-  return D.projects[k].map(p => `<option value="${esc(p.id)}">${esc(p.name)} · ${esc(p.id.split('/')[1])}</option>`).join('') +
-    '<option value="__new">＋ 新建项目…</option>';
-}
 function home() {
   const w = waiting(), live = D.runs.filter(r => ['RUNNING', 'QUEUED', 'PAUSED'].includes(r.status) && !needs(r) && !keyAlert(r));
-  return `<div class="hero"><h1>提出你的问题与产品目标</h1>
-    <p>AI 团队会写出立项书和方向方案给你确认（H1），然后自动完成制作、互相审查与返工，最后把成品交给你验收并选择发布渠道（H2）。</p>
-    <div class="chips" style="margin-top:12px">${[['E', '课程视频']].map(([k, t]) =>
-      `<span class="chip ${lineChoice === k ? 'on' : ''}" data-line="${k}">${t}</span>`).join('')}</div>
-    <textarea id="direction" maxlength="3000" placeholder="例：做一套 3 集的 QGIS 入门视频课程，面向没有基础的学生。论文请用 AI Paper，软件请用 AI App。"></textarea>
-    <div class="opts"><div><label>项目</label><select id="project">${projectOptions(lineChoice)}</select></div>
-      <div><label>新项目名称（选择“新建项目”时填写）</label><input id="newProject" maxlength="60" placeholder="例：QGIS 入门课程"></div>
-      <button class="primary" data-act="create" style="height:38px">开始</button></div>
-      <div class="row" style="margin-top:10px"><button data-act="pickRefs">添加参考资料</button><span class="small">${newRefs.length ? newRefs.map((f, i) => `${esc(f.split(/[\\/]/).pop())} <a data-act="dropRef" data-i="${i}" style="color:#fff;text-decoration:underline">移除</a>`).join('　') : '可选：任务书、论文、已有方案。AI 会先读再写，内容会发送给订阅模型。'}</span></div></div>
+  return `<div class="hero"><h1>三条工作流都有自己的窗口</h1>
+    <p>在对应的窗口里写需求、确认方案（H1）和验收成品（H2）。这里管理共用的账号、额度和服务，并保留旧任务的记录。</p>
+    <div class="grid g3" style="margin-top:14px">${[['openPaper', 'AI Paper', '科研论文'], ['openSoftware', 'AI App', 'Windows 软件'], ['openCourse', 'AI Course', '课程视频']].map(([a, n, d]) =>
+      `<button data-act="${a}" style="padding:16px;text-align:left"><b style="font-size:16px">${n} ↗</b><br><span class="small">${d}</span></button>`).join('')}</div></div>
     ${w.length ? `<h2>待你处理（${w.length}）</h2><div class="card list">${w.map(item).join('')}</div>` : ''}
     <h2>进行中</h2>${live.length ? `<div class="card list">${live.map(item).join('')}</div>` : '<div class="card empty">暂无进行中的运行</div>'}
-    <h2>流水线</h2><div class="grid g2">${['E'].map(lineCard).join('')}</div>`;
-}
-function lineCard(k) {
-  const L = D.lines[k], n = D.runs.filter(r => r.line === k && !['ACCEPTED', 'CANCELLED'].includes(r.status)).length;
-  return `<div class="card line-card"><h3><span class="tag ${k}">${k}</span>${esc(L.name)}</h3>
-    <p class="small muted">${esc(L.product)}</p>
-    <p class="small" style="margin-top:8px">${L.steps.filter(s => ['work', 'review'].includes(s.kind)).length} 个 AI 步骤 · 2 个人工关卡 · 进行中 ${n}</p></div>`;
+`;
 }
 function item(r) {
   const pct = Math.round(100 * r.done / r.total);
@@ -412,7 +396,6 @@ document.addEventListener('click', async e => {
   if (!t) return;
   if (t.dataset.go) return go(t.dataset.go);
   if (t.dataset.run) return go('run', t.dataset.run);
-  if (t.dataset.line) { lineChoice = t.dataset.line; const d = $('#direction').value; render(); $('#direction').value = d; return; }
   if (t.dataset.filter) { filter = t.dataset.filter; return render(); }
   if (t.dataset.tab) { docTab = +t.dataset.tab; return render(); }
   if (t.dataset.file) {
@@ -426,22 +409,12 @@ document.addEventListener('click', async e => {
   if (t.dataset.open) return act({cmd: 'open', id: runId, path: t.dataset.open});
   const a = t.dataset.act;
   if (a === 'refresh') return load();
-  if (a === 'create') {
-    const direction = $('#direction').value.trim(), sel = $('#project').value;
-    if (direction.length < 4) return toast('请写清问题与产品目标', true);
-    const q = {cmd: 'create', line: lineChoice, direction, refs: newRefs};
-    if (sel === '__new') { q.newProject = $('#newProject').value.trim(); if (!q.newProject) return toast('请填写新项目名称', true); }
-    else if (sel) q.project = sel;
-    return act(q, r => { runId = r.id; page = 'run'; newRefs = []; });
-  }
-  if (a === 'pickRefs' || a === 'addRefs') {
+  if (a === 'addRefs') {
     toast('请在弹出的窗口中选择文件');
     const r = await request({cmd: 'pickFiles'}).catch(() => null);
     if (!r || !r.files.length) return;
-    if (a === 'addRefs') return act({cmd: 'addRefs', id: runId, files: r.files});
-    newRefs = [...new Set([...newRefs, ...r.files])]; return render();
+    return act({cmd: 'addRefs', id: runId, files: r.files});
   }
-  if (a === 'dropRef') { newRefs.splice(+t.dataset.i, 1); return render(); }
   if (a === 'approve') {
     const q = {cmd: 'approve', id: runId, gate: t.dataset.gate, note: $('#note').value};
     const chosen = [...document.querySelectorAll('.chan:checked')].map(e => e.value);
@@ -460,7 +433,7 @@ document.addEventListener('click', async e => {
   if (a === 'conns') { toast('正在读取账号…'); const r = await request({cmd: 'connections'}).catch(() => null); if (r) { conns = r.connections; if (conns.social.error) toast(conns.social.error, true); await load(); } return; }
   if (a === 'publishAgain') { const v = $('#restartAt') && $('#restartAt').value; return act({cmd: 'publishAgain', id: runId, start: v ? new Date(v).toISOString() : '', interval_hours: 24}); }
   if (a === 'resolve') return act({cmd: 'resolve', id: runId, channel: t.dataset.ch, published: !!t.dataset.ok});
-  if (a === 'openPaper' || a === 'openSoftware') return act({cmd: a});
+  if (a === 'openPaper' || a === 'openSoftware' || a === 'openCourse') return act({cmd: a});
   if (a === 'metrics') return act({cmd: 'metrics'});
   if (a === 'openBoard') return act({cmd: 'openApp', app: 'paperclip', id: runId});
   if (a === 'openPaperclip' || a === 'openN8n') return act({cmd: 'openApp', app: a === 'openN8n' ? 'n8n' : 'paperclip'});
@@ -537,7 +510,6 @@ document.addEventListener('change', async e => {
   if (e.target.dataset.pick) { const t = e.target, busy = D.runs.find(r => r.acting && r.acting.role === t.dataset.role);
     if (busy && t.dataset.pick === 'role_provider' && !confirm(`${t.dataset.role} 正在执行「${busy.step_title}」（${EXEC[busy.acting.provider]}）。\n\n现在更换会停止当前执行，由新选择接着做，已写好的文件保留。确定更换？`)) return render();
     if (!await act({cmd: 'rolePick', role: t.dataset.role, key: t.dataset.pick, value: t.value})) render(); return; }
-  if (e.target.id === 'project') $('#newProject').disabled = e.target.value !== '__new';
 });
 setInterval(() => { if (['home', 'runs', 'run', 'budget', 'accounts'].includes(page) && !composing && (!document.activeElement.matches('textarea,input,select') || talkingNow())) load(true); }, 5000);
 const talkingNow = () => page === 'run' && document.activeElement.matches('textarea') && !!(detailData && detailData.run.talking);

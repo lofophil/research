@@ -13,6 +13,8 @@ shutil.copy(REAL_ROOT / '00_Platform/07_System_Configuration/agents.json', TMP /
 shutil.copy(REAL_ROOT / '06_AI_Paper/config/paper.json', TMP / '06_AI_Paper/config/paper.json')
 (TMP / '07_AI_App/config').mkdir(parents=True)
 shutil.copy(REAL_ROOT / '07_AI_App/config/app.json', TMP / '07_AI_App/config/app.json')
+(TMP / '08_AI_Course/config').mkdir(parents=True)
+shutil.copy(REAL_ROOT / '08_AI_Course/config/course.json', TMP / '08_AI_Course/config/course.json')
 os.environ['AIWF_ROOT'] = str(TMP)
 os.environ['AIWF_NOSPAWN'] = '1'
 os.environ['AIWF_NOSYNC'] = '1'

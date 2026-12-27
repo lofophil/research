@@ -23,7 +23,7 @@ def guess_line(text):
         return 'S'
     if re.search(r'论文|研究|科研|实验|假设|数据|遥感|模型|paper|research', t):
         return 'R'
-    raise ValueError('无法判断属于哪条流程，课程请写明“课程”或“视频”；软件和论文请用左侧的 AI App、AI Paper')
+    raise ValueError('请用左侧的 AI Paper（论文）、AI App（软件）或 AI Course（课程）新建')
 
 
 def summary(s, steps_by_line):
@@ -154,6 +154,8 @@ def handle(q):
             raise ValueError('科研论文请在 AI Paper 中新建：点左侧「AI Paper」打开')
         if line == 'S':
             raise ValueError('Windows 软件请在 AI App 中新建：点左侧「AI App」打开')
+        if line == 'E':
+            raise ValueError('课程请在 AI Course 中新建：点左侧「AI Course」打开')
         if line not in LINES:
             raise ValueError('未知流程')
         project = q.get('project') or None
@@ -195,7 +197,7 @@ def handle(q):
         pid = add_project(q['line'], q['name'])
         return dict(ok=True, id=pid, message='已新建项目 ' + pid)
     if cmd == 'settings':
-        change = {k: bool(q[k]) for k in ('claude', 'codex', 'switch', 'github_sync', 'software_sync') if k in q}
+        change = {k: bool(q[k]) for k in ('claude', 'codex', 'switch', 'github_sync', 'software_sync', 'course_sync') if k in q}
         if q.get('effort') in ('', *pipeline.cli.EFFORTS):
             change['effort'] = q['effort']
         return dict(ok=True, settings=save_settings(change), message='设置已保存')
@@ -264,6 +266,9 @@ def handle(q):
     if cmd == 'openSoftware':
         os.startfile(str(ROOT / '07_AI_App/app/AI_App.exe'))
         return dict(ok=True, message='正在打开 AI App')
+    if cmd == 'openCourse':
+        os.startfile(str(ROOT / '08_AI_Course/app/AI_Course.exe'))
+        return dict(ok=True, message='正在打开 AI Course')
     if cmd == 'openApp':
         url = {'paperclip': 'http://127.0.0.1:3100', 'n8n': 'http://127.0.0.1:5678/home/workflows'}[q['app']]
         if q.get('id'):
@@ -273,8 +278,14 @@ def handle(q):
     if cmd == 'bindKey':
         if q['service'] not in keys.NAMES and str(q['service'])[5:] not in downloader.accounts():
             raise ValueError('未知账号')
-        subprocess.Popen([services.PYTHON, '-I', '-B', str(Path(keys.__file__).resolve()), q['service']], close_fds=True,
-                         creationflags=services.NO_WINDOW, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        p = subprocess.Popen([services.PYTHON, '-I', '-B', str(Path(keys.__file__).resolve()), q['service']], close_fds=True,
+                             creationflags=services.NO_WINDOW, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        try:  # a program that cannot start ends at once
+            wrong = p.communicate(timeout=2)[1].decode('utf-8', 'replace').strip().splitlines()
+        except subprocess.TimeoutExpired:
+            wrong = []
+        if p.returncode:
+            raise ValueError('输入窗口没有打开：' + (wrong[-1][:200] if wrong else f'程序退出 {p.returncode}'))
         return dict(ok=True, message='已弹出本机输入窗口，请在窗口里填写密钥')
     if cmd == 'addAccount':
         run = None

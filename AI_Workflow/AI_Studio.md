@@ -1,6 +1,6 @@
 # AI Studio 智能体架构说明
 
-版本 4.12.0 · 2026-12-23 · `D:\AI_Workflow`（Windows Server 2022，EPYC 9654，768 GB 内存，RTX 3090）
+版本 4.13.0 · 2026-12-27 · `D:\AI_Workflow`（Windows Server 2022，EPYC 9654，768 GB 内存，RTX 3090）
 
 > **你只做两件事：** 提出问题与产品目标并在 **H1** 确认方向，最后在 **H2** 验收成品并勾选要发布的渠道。中间全部由 AI 角色按流水线自主完成：研究、写作、编码、测试、制作、互相审查、自动返工、发布准备。
 
@@ -8,7 +8,9 @@
 >
 > **软件已独立为 AI App**：角色 S1–S6、并行流程、本机编译和测试、界面和运行记录，完整说明见 [07_AI_App/README.md](07_AI_App/README.md)。
 >
-> 本文的流水线、角色和运行机制现在只用于课程；其中软件线的内容只用于读取旧记录。密钥、模型调用、发布和每日更新由三边共用。
+> **课程已独立为 AI Course**：角色 C1–C6、英文真人短剧、教学画面、本机生成和检查、界面和运行记录，完整说明见 [08_AI_Course/README.md](08_AI_Course/README.md)。
+>
+> 本文中的旧流水线和旧角色只用于读取旧记录，不再新建任务。密钥、模型调用、发布和每日更新由三边共用，仍以本文为准。
 
 配套文档：[Readme.md](Readme.md)（原则与操作规则）· [工作台使用说明.md](工作台使用说明.md)（可视化界面）· [质量与验收标准](05_Management/04_Quality_Standards/质量与验收标准.md) · [权限矩阵](05_Management/05_Permission_Policies/权限矩阵.md) · [运行记录格式](05_Management/02_Task_Registry/run_schema.md)
 
@@ -18,10 +20,10 @@
 
 | 你的要求 | 架构中的落实 |
 |---|---|
-| 三条流程自动化产出成品，成品由我审核 | 科研由 AI Paper 完成，软件由 AI App 完成，课程由本工作台完成，每条以 H2 成品验收结束；验收通过才归档到 `11_Products` |
+| 三条流程自动化产出成品，成品由我审核 | 科研由 AI Paper 完成，软件由 AI App 完成，课程由 AI Course 完成，每条以 H2 成品验收结束；验收通过才归档到 `11_Products` |
 | 我只提出问题与产品目标 | 首页一个输入框；需求分析师 C01 把一句话扩写成立项书和可验收标准 |
 | 科研出论文、软件出 Windows 桌面应用、课程出完整主题课程视频 | 每条线的「最终成品」写在 `agents.json → lines.*.product`，验收官 C02 按它核查 |
-| 依据三条流程参考 GitHub 设计角色，共享角色共用 | 共享核心 5 个、共享经营 6 个、软件 9 个、课程 11 个；科研 7 个（R1–R7，在 AI Paper 中）；软件新流程 6 个（S1–S6，在 AI App 中） |
+| 依据三条流程参考 GitHub 设计角色，共享角色共用 | 共享核心 5 个、共享经营 6 个、软件 9 个、课程 11 个；科研 7 个（R1–R7，在 AI Paper 中）；软件新流程 6 个（S1–S6，在 AI App 中）；课程新流程 6 个（C1–C6，在 AI Course 中） |
 | 立项书、研究方向书精简 | 科研合并为一份研究方案；软件和课程的立项书集中写核心问题、目标和内容，有字数上限 |
 | 指定模块只用 Claude Code，不交叉验证 | C01、B01、S01、E01、E02、E03 的撰写、审查、修改都由 Claude Code 完成（第 6.1 节） |
 | 每个角色的模型和交叉验证由我下拉选择 | 工作台「角色团队」每张卡片两个下拉框，选完立即生效，正在执行的步骤也马上换（第 6.1、6.4 节）。下面两行是默认分工 |
@@ -31,8 +33,8 @@
 | 始终用推理最强的模型 | 每次启动或继续流程时重新检索两个平台的最强模型再调用（第 6.4 节） |
 | 出错必须换模型检查和修改 | 其余步骤：Codex 做的由 Claude Code 改，Claude Code 做的由 Codex 改（改后再由 Claude Code 复核）；两次仍失败由 C04 诊断（第 6.1 节） |
 | 接入 Paperclip 与 n8n，明确每一步额度 | Paperclip 管组织、工单与用量看板；n8n 管发布执行、每日效果和每周参考（第 7 节）；每步额度见第 6.2 节 |
-| 发布到 YouTube、X、Facebook、Instagram、TikTok、GitHub 代码库和 OzAtlas 网站 | H2 勾选渠道后发布：五个平台经 Socialync，代码与网页经 GitHub（第 8 节） |
-| 内容自动更新到 GitHub 和网站 | 每天一次，分两部分：AI Paper 更新科研代码库和网站 Research；AI App 更新软件代码库和网站 Tools（第 8.1 节）。成品有错时在工作台修订（第 8.2 节） |
+| 发布到 YouTube、X、Facebook、Instagram、TikTok、GitHub 代码库和 OzAtlas 网站 | H2 勾选渠道后发布：课程整集直接上传 YouTube，短视频经 Socialync 到其余四个平台，代码与网页经 GitHub（第 8 节） |
+| 内容自动更新到 GitHub 和网站 | 每天一次，分三部分：AI Paper 更新科研代码库和网站 Research；AI App 更新软件代码库和网站 Tools；AI Course 更新课程代码库（第 8.1 节）。成品有错时在工作台修订（第 8.2 节） |
 | 经营发布作为共享角色 | B01–B06 六个经营角色负责定位、文案、网站页面、渠道、指标和发布准备包 |
 | 我只定方向与验收，其他都由 AI 实现 | 只有 H1、H2 两个人工关卡；审查不通过时自动返工，诊断后仍解决不了才请你决定 |
 
@@ -74,7 +76,7 @@ flowchart TD
     H2 -->|退回并指定步骤| L
     H2 -->|通过| Z["归档 11_Products/运行编号"]
     Z -->|勾选的渠道| N["n8n 发布执行"]
-    N --> S["Socialync：YouTube · X · Facebook · Instagram · TikTok"]
+    N --> S["YouTube 直传 · Socialync：X · Facebook · Instagram · TikTok"]
     N --> G["GitHub 代码库 · Release · OzAtlas 网站"]
     S & G --> M["n8n 每日同步真实数据 → 第 1/7/30/90 天 B05 复盘"]
     C00 -.每步同步.-> PC["Paperclip：组织、工单、用量"]
@@ -94,7 +96,8 @@ flowchart TD
 | 发布 | [publisher.py](00_Platform/06_Python_Workers/publisher.py)、[keys.py](00_Platform/06_Python_Workers/keys.py) | 只发布 H2 冻结的内容；密钥在 Windows 凭据管理器 |
 | 科研论文 | [06_AI_Paper](06_AI_Paper/README.md) | 独立的并行流程、7 个角色和窗口程序；共用上面的智能体、检查、下载、发布和同步程序 |
 | 软件 | [07_AI_App](07_AI_App/README.md) | 独立的并行流程、6 个角色、本机编译和测试程序、窗口程序；调度在共用的 [flow.py](00_Platform/06_Python_Workers/flow.py) |
-| 自动同步 | [gitsync.py](00_Platform/06_Python_Workers/gitsync.py) | 每天一次的两个独立更新：`run paper` 只处理科研，`run app` 只处理软件和 Tools（第 8.1 节） |
+| 课程 | [08_AI_Course](08_AI_Course/README.md) | 独立的并行流程、6 个角色、本机英文配音、真人画面（ComfyUI）、教学画面和检查程序、窗口程序；调度同样在 flow.py |
+| 自动同步 | [gitsync.py](00_Platform/06_Python_Workers/gitsync.py) | 每天一次的三个独立更新：`run paper` 只处理科研，`run app` 只处理软件和 Tools，`run course` 只处理课程代码库（第 8.1 节） |
 | 存储 | 项目目录 00–12 类型编号；`05_Management/02_Task_Registry` | 产物、报告、运行记录 |
 
 与 v3 的根本区别：v3 的模型只能输出受限 JSON，由几个固定小程序生成产物，所以只能做 4 种统计、单页网页和幻灯片视频。v4 让 Claude Code 与 Codex 作为**真正的工作智能体**（像 MetaGPT/AI-Scientist 那样写代码并运行），因此可以写论文、建 .NET 解决方案、写 Manim 场景并渲染。
@@ -144,7 +147,7 @@ R1 研究负责人、R2 文献研究员、R3 数据工程师、R4 实验分析�
 | S08 | 构建发布工程师 | Codex | `dotnet publish`、便携 zip、SHA256SUMS、版本与发布说明、解压冒烟 |
 | S09 | 技术文档工程师 | Claude | 用户手册、README、CHANGELOG |
 
-### 4.5 课程视频线（参考 ViMax、Toonflow、Code2Video、TheoremExplainAgent、MoneyPrinterTurbo）
+### 4.5 课程视频线（旧流程，已由 AI Course 代替；参考 ViMax、Toonflow、Code2Video、TheoremExplainAgent、MoneyPrinterTurbo）
 
 | ID | 角色 | 执行方 | 职责 |
 |---|---|---|---|
@@ -198,7 +201,7 @@ flowchart LR
 | 14–20 | 验收审计、发布准备、候选清单 | 共享角色 | 见 5.4 |
 | 21 | **H2** | Phil | — |
 
-### 5.3 课程视频
+### 5.3 课程视频（旧流程）
 
 ```mermaid
 flowchart LR
@@ -239,7 +242,7 @@ flowchart LR
 | 发布准备包 | B04 | `launch/launch_checklist.md` |
 | 候选成品清单 | C03 | `08_Results/{run}/candidate/manifest.json` |
 
-各线默认渠道：科研 = GitHub 科研代码库 + OzAtlas 网站；软件 = GitHub 软件代码库 + GitHub Release 安装包 + OzAtlas 网站；课程 = Socialync 五个平台 + OzAtlas 网站。
+各线默认渠道：科研 = GitHub 科研代码库 + OzAtlas 网站；软件 = GitHub 软件代码库 + GitHub Release 安装包 + OzAtlas 网站；课程 = YouTube 直传 + Socialync 四个平台 + OzAtlas 网站 + GitHub 课程代码库。
 
 ## 6. 运行机制
 
@@ -308,7 +311,7 @@ flowchart LR
 |---|---|---|---|
 | 科研论文（AI Paper） | 14 次，数据每多一组加 1 次 | 取决于数据量；互不依赖的步骤同时进行 | 100 次 |
 | 软件（AI App） | 7 次 | 约 2–3 小时，不含长时间测试 | 80 次 |
-| 课程视频 | 20 次 | 约 6.2 小时 | 90 次 |
+| 课程（AI Course） | 4 + 6 × 集数，3 集为 22 次 | 主要是生成真人画面的时间，见 AI Course 说明 | 180 次 |
 
 每个平台默认 5 小时内最多 40 次、24 小时内最多 150 次。达到上限时，普通步骤换平台；Claude Code 专属模块、交叉修改、审查和复核暂停等待。这些是起始估计，请按实际额度在 `agents.json → budget` 调整。
 
@@ -372,9 +375,10 @@ n8n 通过只监听 `127.0.0.1:8790`、带口令的本机接口调用三个固�
 | 软件 | `lofophil/software` | 新目录 `<slug>/`：源代码、中英文说明、更新记录、MIT 许可 |
 | 软件 | GitHub Release | `lofophil/software` 中的 `<slug>-v<版本>`：安装包、便携版、SHA256SUMS |
 | 软件 | OzAtlas 网站 | 新页面 `tools/<slug>/`，下载按钮指向 Release |
-| 课程 | YouTube（Socialync） | 每集完整成片 |
+| 课程 | YouTube（官方接口直传） | 每集完整成片，先私享，到设定时间自动公开 |
 | 课程 | X、Facebook、Instagram、TikTok（Socialync） | 每集竖屏短视频，各平台独立文案 |
-| 课程 | OzAtlas 网站 | 新页面 `courses/<slug>/` |
+| 课程 | OzAtlas 网站 | 新页面 `courses/<slug>/`，在视频上传成功后发布并填入视频链接 |
+| 课程 | GitHub `lofophil/course` | 一次提交新增 `courses/<slug>/`：讲义、练习、字幕、剧本、分镜和教学画面代码 |
 
 网站页面都有两份：英文页在上面的路径，中文页在 `zh/` 下的同名路径。页面链接、标题和简介由程序检查，有问题直接退给 B06 修改，不进入 H2。
 
@@ -391,12 +395,13 @@ Phil 于 2026-12-23 把它分成两个互不处理对方内容的更新，各有
 
 - **AI Paper**：科研代码库 `lofophil/research` 和网站 Research 栏目。不含软件线的角色、程序和项目。
 - **AI App**：软件代码库 `lofophil/software` 和网站 Tools 栏目，包括列在同一页的课程。不含科研内容。
+- **AI Course**：课程代码库 `lofophil/course` 的 `workflow/`（程序、配置、说明）和首页课程列表。不含模型、运行记录和第三方文件。
 
 下表中的“代码库”都是科研代码库。
 
 | 位置 | 内容 |
 |---|---|
-| 代码库 `AI_Workflow/` | 平台程序、科研与课程的角色配置、说明文档；不含软件线和 AI App |
+| 代码库 `AI_Workflow/` | 平台程序、科研的角色配置、说明文档；不含软件线、AI App 和 AI Course |
 | 代码库 `projects/<项目>/README.md` | 项目说明：由研究方案整理，不改写原文；早期任务由立项书和研究方向书合并 |
 | 代码库 `projects/<项目>/code/` | 项目代码，单文件小于 1 MB |
 | 代码库 `projects/<项目>/figures/` | 1–4 张典型区域图表，由 R4 命名为 `region_*.png` |
@@ -439,6 +444,7 @@ D:\AI_Workflow\
 │   └── <项目>\00_Requirements … 12_Logs\     统一 00–12 类型编号，产物在 <类型>\<运行编号>\ 下
 ├── 06_AI_Paper\                              科研论文工作流：config\paper.json · engine\ · app\ · runs\
 ├── 07_AI_App\                                软件工作流：config\app.json · engine\ · app\ · tools\ · runs\
+├── 08_AI_Course\                             课程工作流：config\ · engine\ · app\ · skills\ · studio\（生成程序和模型） · runs\
 ├── 04_Shared\                                 获准共享的数据、模型、模板、参考资料
 └── 05_Management\
     ├── 01_Agent_Registry\                     agents.yaml（生成）、roles\（共享角色卡）
@@ -457,7 +463,7 @@ D:\AI_Workflow\
 | 论文 PDF | 无 LaTeX/Pandoc；有 LibreOffice 与 python-docx | 论文以 Markdown 源稿 + DOCX，经 LibreOffice 转 PDF；需要 LaTeX 期刊模板时请先批准安装 TeX（如 Tectonic） |
 | 科研计算 | Conda 环境（rasterio/GDAL、numpy/scipy、torch）、RTX 3090 | 可做中等规模遥感与机器学习实验；数据由本机程序在后台下载，不受步骤时限影响 |
 | Windows 应用 | .NET SDK 8.0 / 9.0，本机无 NuGet 缓存 | WPF/WinForms 可构建；测试框架等 NuGet 包需联网还原，因此 S05/S06/S08 打开了沙箱网络，包缓存放在项目的 `12_Logs/_cache`；无代码签名证书与安装器工具，交付便携 zip |
-| 课程动画 | Manim 0.21（podcast-video 环境，无 LaTeX，需用 Text 而非 MathTex）、Matplotlib | 讲解动画、图表、代码演示可自动生成；无真人出镜和 AI 视频大模型 |
+| 课程教学画面 | Manim 0.21（podcast-video 环境，无 LaTeX，需用 Text 而非 MathTex）、Matplotlib | 讲解动画、图表、代码演示可自动生成；真人画面由 AI Course 自带的 ComfyUI 生成（`08_AI_Course/studio`，RTX 3090） |
 | 配音字幕 | Windows SAPI（Huihui 中文、Zira 英文）、faster-whisper、FFmpeg | 合成音质为系统 TTS 水平；如需更自然的声音需另行批准 TTS 方案 |
 | 联网 | 仅 `network=true` 的角色 | 文献、数据、竞品与资料检索；其他角色断网工作 |
 
@@ -465,7 +471,7 @@ D:\AI_Workflow\
 
 ## 11. 修改与扩展
 
-1. 修改角色或流程只改 [agents.json](00_Platform/07_System_Configuration/agents.json)：`roles` 增减角色，`lines.<线>.steps` 增减或调整步骤，`templates` 是共用步骤。科研论文改 [paper.json](06_AI_Paper/config/paper.json)，软件改 [app.json](07_AI_App/config/app.json)。`agents.json` 中的 R 线和 S 线只用于读取旧记录。
+1. 修改角色或流程只改 [agents.json](00_Platform/07_System_Configuration/agents.json)：`roles` 增减角色，`lines.<线>.steps` 增减或调整步骤，`templates` 是共用步骤。科研论文改 [paper.json](06_AI_Paper/config/paper.json)，软件改 [app.json](07_AI_App/config/app.json)，课程改 [course.json](08_AI_Course/config/course.json)。`agents.json` 中的三条线只用于读取旧记录。
 2. 运行 `C:\ProgramData\miniconda3\python.exe -I -B 00_Platform/07_System_Configuration/configure.py` 重新生成角色卡、workflow.json 与 agents.yaml（会先做一致性校验：步骤只能引用前面的步骤、必须恰好有 H1/H2、角色必须存在）。
 3. 运行 `python -I -B 00_Platform/06_Python_Workers/test_pipeline.py` 确认离线测试通过。
 4. 调整某个角色的模型、交叉验证方式或工作要求，不必改文件：在工作台「角色团队」中选择或填写即可。

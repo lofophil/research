@@ -17,10 +17,12 @@ PAPER = ROOT / '06_AI_Paper'  # the research flow has its own engine, roles and 
 PAPER_RUNS = PAPER / 'runs'
 APP = ROOT / '07_AI_App'  # so has the software flow
 APP_RUNS = APP / 'runs'
-OWN = ('paper', 'app')  # value of run['flow'] for runs that do not belong to this platform's own scheduler
+COURSE = ROOT / '08_AI_Course'  # and the course flow
+COURSE_RUNS = COURSE / 'runs'
+OWN = ('paper', 'app', 'course')  # value of run['flow'] for runs that do not belong to this platform's own scheduler
 USAGE = ROOT / '05_Management/03_Resource_Scheduling/usage.jsonl'
 LINES = ('R', 'S', 'E')
-DEFAULT_SETTINGS = {'claude': True, 'codex': True, 'switch': True, 'role_notes': {}, 'role_provider': {}, 'role_cross': {}, 'data_accounts': [], 'research_repo': '', 'github_sync': True, 'software_sync': True, 'effort': ''}
+DEFAULT_SETTINGS = {'claude': True, 'codex': True, 'switch': True, 'role_notes': {}, 'role_provider': {}, 'role_cross': {}, 'data_accounts': [], 'research_repo': '', 'github_sync': True, 'course_sync': True, 'software_sync': True, 'effort': ''}
 SEED_PROJECTS = {
     'R': [('01_Remote_Sensing_Comparison', '遥感影像对比'), ('02_Soil_Erosion', '土壤侵蚀'),
           ('03_Ecological_Assessment', '生态评估'), ('04_Mineral_Exploration', '矿产勘查')],
@@ -276,7 +278,7 @@ def save_settings(change):
 def run_path(run_id):
     if not re.fullmatch(r'[RSE]-\d{8}-\d{6}(-\d+)?', run_id or ''):
         raise ValueError('运行编号无效')
-    folder = dict(R=PAPER_RUNS, S=APP_RUNS).get(run_id[0])
+    folder = dict(R=PAPER_RUNS, S=APP_RUNS, E=COURSE_RUNS).get(run_id[0])
     mine = folder / (run_id + '.json') if folder else None
     return mine if mine and mine.exists() else RUNS / (run_id + '.json')
 
@@ -389,15 +391,62 @@ def app_steps(s, cfg=None):
     return out
 
 
+def course():
+    """Roles, steps, voices and limits of AI Course."""
+    return json.loads((COURSE / 'config/course.json').read_text(encoding='utf-8'))
+
+
+def course_steps(s, cfg=None):
+    """Steps of an AI Course run. A step marked 'each' exists once per episode; episodes only meet where a step needs all of them."""
+    raw = (cfg or course())['steps']
+    eps = s.get('episodes') or [dict(id='ep01', title='')]  # before the plan is written nobody knows how many there are
+    many, out = {x['id'] for x in raw if x.get('each')}, []
+
+    def names(ids, ep):
+        return [i for n in ids for i in ([n] if n not in many else [f'{n}-{ep["id"]}'] if ep else [f'{n}-{e["id"]}' for e in eps])]
+
+    def make(x, ep=None):
+        x = copy.deepcopy(x)
+        if ep:
+            x = json.loads(json.dumps(x).replace('{ep}', ep['id']))
+            x.update(id=f'{x["id"]}-{ep["id"]}', part=ep['id'], title=f'{x["title"]}：第 {int(ep["id"][2:])} 集')
+            if x.get('group'):
+                x['group'] += '-' + ep['id']
+        for k in ('needs', 'reviews', 'rework'):
+            x[k] = names(x.get(k, []), ep)
+        return x
+
+    done = set()
+    for i, x in enumerate(raw):
+        if x['id'] in done:
+            continue
+        if not x.get('each'):
+            out.append(make(x))
+            continue
+        block = []  # neighbouring steps of one episode stay together
+        for y in raw[i:]:
+            if not y.get('each') or y['phase'] != x['phase']:
+                break
+            block.append(y)
+        out += [make(y, ep) for ep in eps for y in block]
+        done |= {y['id'] for y in block}
+    for i, x in enumerate(out):
+        x.update(index=i, inputs=x.get('needs', []))
+        for k, v in (('outputs', []), ('task', '')):
+            x.setdefault(k, v)
+    return out
+
+
 def steps_of(s):
-    return paper_steps(s) if s.get('flow') == 'paper' else app_steps(s) if s.get('flow') == 'app' else expand(s['line'])
+    own = dict(paper=paper_steps, app=app_steps, course=course_steps).get(s.get('flow'))
+    return own(s) if own else expand(s['line'])
 
 
 def list_runs(papers=False):
-    """Runs of this platform; with papers=True also the ones of AI Paper and AI App."""
+    """Runs of this platform; with papers=True also the ones of AI Paper, AI App and AI Course."""
     RUNS.mkdir(parents=True, exist_ok=True)
     out = []
-    for p in sorted([*RUNS.glob('*.json'), *(PAPER_RUNS.glob('*.json') if papers else []), *(APP_RUNS.glob('*.json') if papers else [])], key=lambda p: p.name, reverse=True):
+    for p in sorted([*RUNS.glob('*.json'), *(PAPER_RUNS.glob('*.json') if papers else []), *(APP_RUNS.glob('*.json') if papers else []), *(COURSE_RUNS.glob('*.json') if papers else [])], key=lambda p: p.name, reverse=True):
         try:
             out.append(adopt(json.loads(p.read_text(encoding='utf-8'))))
         except (ValueError, OSError):
