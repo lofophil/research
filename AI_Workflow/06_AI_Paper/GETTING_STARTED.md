@@ -128,4 +128,4 @@ The window is optional and in Chinese. Its source is in `app\`. To build it, put
 
 ## Licence
 
-No licence has been chosen for this repository yet. Until there is one, you may read it and fork it on GitHub, but other uses need the author's permission.
+You may use, change and share AI Paper, also commercially, if you keep the copyright notice and give credit: the code is under the MIT License, the text and images (including the task templates) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The studies in `projects/` are not included; all rights to them are reserved. Details: [LICENSE](../../LICENSE).

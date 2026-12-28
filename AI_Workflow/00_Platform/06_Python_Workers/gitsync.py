@@ -231,6 +231,8 @@ def build_repo():
         files.update({f'{base}code/{r["id"]}/{rel}': p.read_bytes() for r, (rel, p) in codes})
         files.update({f'{base}records/{r["id"]}.md': record(r).encode() for r in runs})
         rows.append(f'| [{title}]({base}README.md) | {name} | {progress(s)} |')
+    if (terms := ROOT / '06_AI_Paper/LICENSE').is_file():  # Phil's choice of 2026-12-28; projects/ is not included
+        files['LICENSE'] = terms.read_bytes()
     site = registry()['publishing']
     files['README.md'] = '\n'.join([
         '# research', '',
@@ -239,6 +241,7 @@ def build_repo():
         '- [Getting started](AI_Workflow/06_AI_Paper/GETTING_STARTED.md): install the program on Windows and run a first question',
         '- [Task templates](AI_Workflow/06_AI_Paper/templates/README.md): the same steps as English prompts, for any AI assistant and any computer',
         f'- [OzAtlas]({site["site"]}{site["sync"]["site_path_en"]}): the research projects as web pages', '',
+        'Licence: code MIT, text and images CC BY 4.0. The studies in `projects/` are not included. See [LICENSE](LICENSE).', '',
         '---', '', '用 AI 智能体流水线完成的遥感与地学研究。每个项目由 Phil 提出问题、确认方向并验收成品，中间步骤由 AI 角色完成。', '',
         '## 研究项目', '', '| 项目 | 分类 | 进度 |', '|---|---|---|', *rows, '', f'网页版：{site["site"]}{site["sync"]["site_path"]}', '', '## 目录', '', '| 目录 | 内容 |', '|---|---|',
         '| `projects/<项目>/README.md` | 项目说明，由研究方案整理 |', '| `projects/<项目>/code/` | 项目代码 |', '| `projects/<项目>/figures/` | 典型区域图表 |',

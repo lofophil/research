@@ -35,3 +35,7 @@ Two decisions are always yours. **H1**, after step 03: approve the plan before a
 ## What the program adds
 
 By hand you do four things that the [program](../GETTING_STARTED.md) does itself: download the files, rerun the code, check numbers and DOIs, and send work back after a review.
+
+## Licence
+
+CC BY 4.0: use and adapt the templates freely, with credit to "AI Paper by lofophil, https://github.com/lofophil/research".

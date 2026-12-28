@@ -8,6 +8,8 @@ Remote-sensing and geoscience research made with **AI Paper**, a workflow that t
 - [Task templates](AI_Workflow/06_AI_Paper/templates/README.md): the same steps as English prompts, for any AI assistant and any computer
 - [OzAtlas](https://ozatlas.github.io/research/): the research projects as web pages
 
+Licence: code MIT, text and images CC BY 4.0. The studies in `projects/` are not included. See [LICENSE](LICENSE).
+
 ---
 
 用 AI 智能体流水线完成的遥感与地学研究。每个项目由 Phil 提出问题、确认方向并验收成品，中间步骤由 AI 角色完成。

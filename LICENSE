@@ -1,0 +1,37 @@
+Licences of this repository
+
+1. Program code in AI_Workflow/ (all source code, scripts and configuration files): MIT License, full text below.
+
+2. Text and images in AI_Workflow/ (documentation, guides, task templates, diagrams and pictures) and the
+   README.md in the root folder: Creative Commons Attribution 4.0 International (CC BY 4.0).
+   https://creativecommons.org/licenses/by/4.0/legalcode
+   Credit: "AI Paper by lofophil, https://github.com/lofophil/research", with a note if you changed something.
+
+3. Not included: everything in projects/ (research plans, code, figures and records of single studies).
+   No licence is given for it. All rights reserved.
+
+4. Material of other parties keeps its own licence, for example the Microsoft WebView2 licence in
+   AI_Workflow/00_Platform/07_System_Configuration/Desktop/LICENSE.txt.
+
+
+MIT License
+
+Copyright (c) 2026 lofophil
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

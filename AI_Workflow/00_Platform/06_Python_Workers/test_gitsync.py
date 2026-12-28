@@ -296,7 +296,7 @@ class GitSyncTest(unittest.TestCase):
 
     def test_repository_tells_others_how_to_use_it(self):
         home = common.ROOT / '06_AI_Paper'
-        for rel in ('GETTING_STARTED.md', 'requirements.txt', 'templates/README.md', 'app/AI_Paper.ico', 'app/AI_Paper.exe', 'runs/x.json'):
+        for rel in ('LICENSE', 'GETTING_STARTED.md', 'requirements.txt', 'templates/README.md', 'app/AI_Paper.ico', 'app/AI_Paper.exe', 'runs/x.json'):
             (home / rel).parent.mkdir(parents=True, exist_ok=True)
             (home / rel).write_text('x', encoding='utf-8')
         files = gitsync.build_repo()
@@ -308,6 +308,7 @@ class GitSyncTest(unittest.TestCase):
         for link in re.findall(r'\]\((AI_Workflow/06_AI_Paper/[^)]+)\)', page):
             self.assertIn(link, files)
         self.assertIn('GETTING_STARTED.md', page)
+        self.assertIn('LICENSE', files)
 
     @unittest.skipUnless((common.ROOT / '08_AI_Course/config/course.json').is_file(), 'this copy holds AI Paper only')
     def test_course_repository(self):
