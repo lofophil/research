@@ -1,6 +1,6 @@
 """Publishing connectors: Socialync (YouTube, X, Facebook, Instagram, TikTok), GitHub code repository,
 GitHub Release and the OzAtlas website. AI Course sends its full episodes to YouTube directly (youtube.py), because Socialync
-only takes videos up to three minutes, and its short videos to the other platforms through Socialync.
+only takes videos up to three minutes, and its short videos to YouTube Shorts and the other platforms through Socialync.
 
 Nothing is sent unless Phil ticked the channel at H2. The approval freezes the exact text and SHA-256 of every file;
 publish_run() re-checks them against the archived copy in 11_Products. New products only add new paths. A revision that
@@ -10,13 +10,13 @@ States: PENDING → SENDING → SCHEDULED | SUBMITTED | ONLINE, or FAILED (safe 
 import sys, os, re, json, base64, copy, hashlib, posixpath
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from urllib.parse import urlsplit, quote
 from common import ROOT, registry, settings, load_run, edit_run, list_runs, projects, product_dir, OWN, now, safe, sha, read_json, file_lock, RUNS, REGISTRY
 import keys
 import youtube
 
-PLATFORM = {'youtube': 'youtube', 'x': 'twitter', 'facebook': 'facebook', 'instagram': 'instagram', 'tiktok': 'tiktok'}
+PLATFORM = {'youtube': 'youtube', 'shorts': 'youtube', 'x': 'twitter', 'facebook': 'facebook', 'instagram': 'instagram', 'tiktok': 'tiktok'}
 SOCIAL = tuple(PLATFORM)
 ORDER = ('github', 'release', 'website') + SOCIAL
 PRIVACY = ('PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'FOLLOWER_OF_CREATOR', 'SELF_ONLY')
@@ -218,7 +218,16 @@ def _card(man, line):
     return card
 
 
-def preview(s):
+def short_of(s, it):
+    """Title and text of a YouTube Short. Courses made before this channel existed take them from their other short texts."""
+    if it.get('shorts'):
+        return it['shorts']
+    titles = {x.get('episode'): x.get('title') for x in read_json(ROOT / s['project'] / f'09_Documents/{s["id"]}/publish/shorts.json', []) or [] if isinstance(x, dict)}
+    text = str((it.get('tiktok') or {}).get('caption') or '')
+    return dict(title=titles.get(it.get('key')), text=re.sub(r'\b(on|to) the YouTube channel (?:OzAtlas|PL&RS)', r'\1 this channel', text)) if text else {}
+
+
+def preview(s, only=None):
     """Exact content per channel, built from posts.json and manifest.json. Problems are reported per channel."""
     reg = registry()
     pub, run, line = reg['publishing'], s['id'], s['line']
@@ -231,13 +240,13 @@ def preview(s):
     own = [f'{d}/{run}/' for d in PUBLIC_DIRS]
     result, app = {}, s.get('flow') == 'app'
     channels, names = places(s)
-    for ch in channels:
+    for ch in [c for c in channels if only is None or c in only]:
         item = dict(name=names[ch], files=[], posts=[], problem=None)
         try:
             if ch in SOCIAL:
                 need(ch not in live, '已经发布过。平台不支持替换视频，需要更正时请在平台上处理')
                 for it in posts.get('items', []):
-                    t = it.get(ch) or {}
+                    t = short_of(s, it) if ch == 'shorts' else it.get(ch) or {}
                     if not t:
                         continue
                     text = str(t.get('description') if ch == 'youtube' else t.get('text') or t.get('caption') or '').strip()
@@ -245,7 +254,7 @@ def preview(s):
                     rel, p = _file(s, videos.get('youtube' if ch == 'youtube' else 'short') or '', [f'07_Videos/{run}/'])
                     need(text, f'{it.get("key")} 缺少 {item["name"]} 文案')
                     need(ch != 'x' or len(text) <= 280, f'{it.get("key")} 的 X 文案超过 280 字符')
-                    need(ch != 'youtube' or 1 <= len(str(t.get('title', ''))) <= 100, f'{it.get("key")} 的 YouTube 标题需 1–100 字符')
+                    need(PLATFORM[ch] != 'youtube' or 1 <= len(str(t.get('title') or '')) <= 100, f'{it.get("key")} 的 YouTube 标题需 1–100 字符')
                     item['posts'].append(dict(key=str(it.get('key')), title=t.get('title'), text=text, file=rel, sha256=sha(p), **(dict(tags=[str(x) for x in t.get('tags') or []]) if direct(s, ch) else {})))
                 need(item['posts'], f'posts.json 中没有 {item["name"]} 的内容')
             else:
@@ -347,6 +356,13 @@ def carry(s, plan):
         plan, metrics=copy.deepcopy(old.get('metrics') or []), channels={c: channels[c] for c in order(s) if c in channels}))
 
 
+def mornings(count, together=False, hour=9):
+    """The next mornings at 9:00 of this computer's clock, one per episode, or the first one for all. It leaves time for the upload."""
+    first = datetime.now() + timedelta(minutes=22)
+    day = first.date() + timedelta(days=first.time() > time(hour))
+    return [datetime.combine(day + timedelta(days=0 if together else n), time(hour)).astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ') for n in range(count)]
+
+
 def selection(s, q):
     """Turn Phil's H2 choices into a frozen publishing plan, or raise with the first problem."""
     pub = registry()['publishing']
@@ -368,26 +384,30 @@ def selection(s, q):
             need('release' in chosen, '网站页面含下载按钮，需要同时勾选 GitHub Release 下载包')
     plan = dict(approved=now(), by='Phil', channels={}, checkpoints={}, metrics=[])
     social = [c for c in chosen if c in SOCIAL]
+    daily = s.get('flow') == 'course'  # one episode every morning at 9:00
     if social:
         profile = str(q.get('profile') or '')
         need(all(direct(s, c) for c in social) or re.fullmatch(r'[A-Za-z0-9_-]{1,128}', profile), '请选择 Socialync 资料组')
         try:
-            start = datetime.fromisoformat(str(q.get('start')).replace('Z', '+00:00'))
+            start = datetime.fromisoformat(mornings(1)[0] if daily else str(q.get('start')).replace('Z', '+00:00'))
             need(start.tzinfo, '')
         except ValueError:
             raise ValueError('请选择首次发布时间') from None
         need(start > datetime.now(timezone.utc) + timedelta(minutes=20), '首次发布时间至少在 20 分钟之后，留出上传时间')
-        gap = float(q.get('interval_hours') or 24)
+        gap = 24 if daily else float(q.get('interval_hours') or 24)
         need(1 <= gap <= 720, '每集间隔需在 1–720 小时之间')
         need('tiktok' not in social or q.get('tiktok_privacy') in PRIVACY, '请选择 TikTok 可见范围')
+        if daily:
+            plan['together'] = bool(q.get('together'))
         plan.update(profile=profile, tiktok_privacy=q.get('tiktok_privacy'), accounts=q.get('accounts') or {})
         if any(direct(s, c) for c in social):
             plan['youtube'] = youtube.channel()
     for ch in [c for c in order(s) if c in chosen]:
         it = items[ch]
         it.pop('problem')
+        days = mornings(len(it['posts']), q.get('together')) if daily else []
         for n, p in enumerate(it['posts']):
-            p['when'] = (start + timedelta(hours=gap * n)).astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+            p['when'] = days[n] if daily else (start + timedelta(hours=gap * n)).astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
         plan['channels'][ch] = dict(it, state='PENDING')
     return plan
 
@@ -411,17 +431,19 @@ def send_social(s, ch, c, save):
     accounts = {x['platform']: x for x in call('social', 'GET', f'{b}/connections?profileId={plan["profile"]}')['data']}
     acc = accounts.get(PLATFORM[ch])
     need(acc and acc['status'] == 'connected', f'{c["name"]} 账号未连接或需要重新授权')
-    expected = (plan.get('accounts') or {}).get(ch)
+    expected = (plan.get('accounts') or {}).get('youtube' if ch == 'shorts' else ch)
     need(not expected or expected == acc.get('profileId'), f'{c["name"]} 绑定的账号与批准时不同，请重新确认')
     for p in c['posts']:
         if p.get('post'):
             continue
         idem = f'{s["id"]}.{ch}.{re.sub("[^A-Za-z0-9_-]", "-", p["key"])}' + (f'.v{len(s["revisions"]) + 1}' if s.get('revisions') else '')
         body = dict(platforms=[PLATFORM[ch]], caption=p['text'], profileId=plan['profile'], scheduledAt=p['when'])
-        if ch == 'youtube':
+        if PLATFORM[ch] == 'youtube':
             body['title'] = p['title']
         if ch == 'tiktok':
             body['tiktokPrivacyLevel'] = plan['tiktok_privacy']
+        if c.get('now'):
+            p['when'] = body['scheduledAt'] = soon()
         need(datetime.fromisoformat(p['when'].replace('Z', '+00:00')) > datetime.now(timezone.utc) + timedelta(minutes=3),
              f'{p["key"]} 的发布时间已过，请在运行详情重新设置时间')
         media = plan.setdefault('uploads', {}).get(p['sha256'])
@@ -435,7 +457,7 @@ def send_social(s, ch, c, save):
             save()
         body['mediaId'] = media['id']
         r = call('social', 'POST', b + '/posts', body, idem=idem)
-        p.update(post=r['id'], status=r.get('status'))
+        p.update(post=r['id'], status=r.get('status'), **(dict(now=True) if c.get('now') else {}))
         save()
     c['state'] = 'SCHEDULED'
 
@@ -446,12 +468,14 @@ def send_youtube(s, ch, c, save):
     for p in c['posts']:
         if p.get('post'):
             continue
-        need(datetime.fromisoformat(p['when'].replace('Z', '+00:00')) > datetime.now(timezone.utc) + timedelta(minutes=15), f'{p["key"]} 的发布时间已过或太近，请重新设置时间')
+        need(c.get('now') or datetime.fromisoformat(p['when'].replace('Z', '+00:00')) > datetime.now(timezone.utc) + timedelta(minutes=15), f'{p["key"]} 的发布时间已过或太近，请重新设置时间')
         try:
-            video = youtube.upload(frozen(s, p), p['title'], p['text'], p.get('tags'), p['when'], account.get('id'))
+            video = youtube.upload(frozen(s, p), p['title'], p['text'], p.get('tags'), None if c.get('now') else p['when'], account.get('id'))
         except youtube.Unknown as e:
             raise Unknown(str(e)) from None
         p.update(post=video, url=f'https://www.youtube.com/watch?v={video}', status='scheduled')
+        if c.get('now'):
+            p.update(when=soon(0), now=True, status='已公开')
         save()
     c['state'] = 'SCHEDULED'
 
@@ -463,7 +487,8 @@ def video_list(s, chinese):
     need(not plan or all(p.get('post') for p in plan['posts']), '视频尚未发布成功，网站页面稍后再发')
     c = plan or before
     if not c:
-        return '<p>视频即将在 OzAtlas 的 YouTube 频道发布。</p>' if chinese else '<p>The videos will be published on the OzAtlas YouTube channel.</p>'
+        name = html.escape(registry()['publishing']['course']['youtube_channel'])
+        return f'<p>视频即将在 YouTube 频道 {name} 发布。</p>' if chinese else f'<p>The videos will be published on the YouTube channel {name}.</p>'
     rows = []
     for p in c['posts']:
         t = datetime.fromisoformat(p['when'].replace('Z', '+00:00'))
@@ -530,6 +555,7 @@ def _commit_files(repo, branch, folders, files, message, marker):
     need(not listing.get('truncated'), f'{repo} 文件太多，无法核对')
     there = {x['path']: x['sha'] for x in listing['tree'] if x['type'] == 'blob' and x['path'].startswith(tuple(folders))}
     mark, take = folders[0] + 'aiwf.json', marker.pop('adopt', False)
+    fresh = marker.pop('refresh', False)  # the same version with other times on its page
     marker = dict(marker, files={p: blob_sha(d) for p, d in files.items()})
     old = {}
     if there and take and mark not in there:  # Phil approved replacing this page made by hand; it stays in the history of the repository
@@ -541,7 +567,7 @@ def _commit_files(repo, branch, folders, files, message, marker):
         old = found.get('files') or {}
         if old == marker['files'] and found.get('version') == marker['version'] and not later:
             return dict(commit=None, already=True)
-        need(later or found.get('version', 1) < marker['version'], f'{repo} 中已存在 {folders[0]}，不会覆盖')
+        need(later or fresh or found.get('version', 1) < marker['version'], f'{repo} 中已存在 {folders[0]}，不会覆盖')
         touched = [p for p in {*there, *old} - {mark} if there.get(p) != old.get(p)]
         need(not touched, f'{sorted(touched)[0] if touched else ""} 已在 GitHub 上改动，未覆盖')
     tree = [dict(path=p, mode='100644', type='blob', sha=None) for p in old if p not in files]
@@ -568,7 +594,7 @@ def send_files(s, ch, c, save):
         files[site_path(c['prefix'], f['dest']) if site else c['prefix'] + f['dest']] = data
     version = len(s.get('revisions') or []) + 1
     r = commit_files(c['repo'], registry()['publishing']['site_branch'] if site else None, [c['prefix']] + (['zh/' + c['prefix']] if site else []), files,
-                     f'{"Publish" if version == 1 else "Revise"} {c["prefix"].rstrip("/")} ({s["id"]}{f" v{version}" if version > 1 else ""})', dict(run=s['id'], version=version, **{k: c[k] for k in ('supersedes', 'adopt') if c.get(k)}))
+                     f'{"Publish" if version == 1 else "Revise"} {c["prefix"].rstrip("/")} ({s["id"]}{f" v{version}" if version > 1 else ""})', dict(run=s['id'], version=version, **{k: c[k] for k in ('supersedes', 'adopt', 'refresh') if c.get(k)}))
     c.update(commit=r['commit'] or c.get('commit'), state='SUBMITTED' if site else 'ONLINE')
 
 
@@ -647,7 +673,226 @@ def reschedule(run_id, start, interval_hours):
                     p['when'] = (when + timedelta(hours=float(interval_hours or 24) * n)).astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
+def soon(minutes=5):
+    """Socialync takes videos only with a time, at least a few minutes ahead."""
+    return (datetime.now(timezone.utc) + timedelta(minutes=minutes)).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def waiting(s):
+    """{channel: posts} that Phil approved and that are not public yet."""
+    late, out = soon(0), {}
+    for ch in [c for c in order(s) if c in SOCIAL and c in ((s.get('publish') or {}).get('channels') or {})]:
+        c = s['publish']['channels'][ch]
+        posts = [p for p in c['posts'] if not p.get('now') and (p['when'] > late if p.get('post') else c['state'] in ('PENDING', 'FAILED'))]
+        if posts and c['state'] in ('PENDING', 'FAILED', 'SCHEDULED'):
+            out[ch] = posts
+    return out
+
+
+def check_now(run_id):
+    """What stands in the way of publishing at once, asked before anything is changed."""
+    s = load_run(run_id)
+    need(s['status'] == 'ACCEPTED' and s.get('publish'), '该运行没有获批的发布计划')
+    todo = waiting(s)
+    need(todo, '没有等待发布的视频')
+    there = [p['post'] for ch, posts in todo.items() if direct(s, ch) for p in posts if p.get('post')]
+    if there and not youtube.may_edit():
+        seen = youtube.look(there)
+        need(all((seen.get(v) or {}).get('privacy') == 'public' for v in there), '现在的 YouTube 授权只能上传，不能把已排期的视频提前公开。请到「设置 → 发布账号」点「重新绑定频道」并勾选全部权限，再点「立刻发布」。也可以先在 YouTube Studio 把视频改为公开，再点「立刻发布」。目前没有改动任何排期')
+    return todo
+
+
+def publish_now(run_id):
+    """Phil pressed the button: every approved video that still waits becomes public now. Nothing is uploaded twice; a video that
+    is already on a platform only gets another time. Short videos follow their episode: if that fails, they keep their time."""
+    with file_lock(RUNS / f'{run_id}.publish', timeout=5):
+        s, todo = load_run(run_id), check_now(run_id)
+        plan, stuck, opened = s['publish'], set(), False
+
+        def save(text=None):
+            with edit_run(run_id) as live:
+                live['publish'] = plan
+                if text:
+                    live.setdefault('history', []).append(dict(time=now(), step='H2', text=text))
+        for ch in todo:
+            c, bad, n = plan['channels'][ch], [], 0
+            if c['state'] != 'SCHEDULED':
+                c['now'] = True  # publish_run() below sends them without waiting
+                continue
+            for p in c['posts']:
+                if p.get('now') or not p.get('post') or p['when'] <= soon(0):
+                    continue
+                try:
+                    if direct(s, ch):
+                        youtube.release(p['post'], (plan.get('youtube') or {}).get('id'))
+                        p.update(when=soon(0), status='已公开', now=True)
+                        opened = True
+                    else:
+                        need(p['key'] not in stuck, '整集视频还没有公开，短视频保留原来的时间')
+                        when = soon()
+                        r = call('social', 'PATCH', f'{social_base()}/posts/{p["post"]}', dict(scheduledAt=when))
+                        need(not r.get('failed') and not r.get('skipped'), 'Socialync 没有修改这条视频的时间')
+                        p.update(when=when, now=True)
+                    n += 1
+                except Exception as e:
+                    bad.append(f'{p["key"]}：{(str(e) or type(e).__name__)[:200]}')
+                    if direct(s, ch):
+                        stuck.add(p['key'])
+                save()
+            c['error'] = '；'.join(bad)[:400] or None
+            save(f'立刻发布 {c["name"]}：{n} 条' + ('已公开' if direct(s, ch) else '已改为几分钟后发布') + (f'，{len(bad)} 条没有成功（{c["error"]}）' if bad else ''))
+        page = plan['channels'].get('website')
+        if opened and page and page['state'] in ('SUBMITTED', 'ONLINE') and not (dry() and TRANSPORT is _transport):  # the page names the dates of the videos
+            state = page['state']
+            try:
+                send_files(s, 'website', copy_ := dict(page, refresh=True), save)
+                page.update(commit=copy_['commit'], error=None)
+            except Exception as e:
+                page['error'] = f'视频已公开，但网页上的日期没有更新：{str(e)[:200]}'
+            page['state'] = state
+        save()
+    if any(c['state'] in ('PENDING', 'FAILED') for c in plan['channels'].values()):
+        return publish_run(run_id)
+    return {ch: c['state'] for ch, c in plan['channels'].items()}
+
+
+def missed(s):
+    """Social channels of a published course that Phil can still add: {channel: what would be published}."""
+    plan = s.get('publish') or {}
+    if s['status'] != 'ACCEPTED' or not plan.get('profile'):
+        return {}
+    return preview(s, [c for c in places(s)[0] if c in SOCIAL and not direct(s, c) and c not in plan['channels'] and (c != 'tiktok' or plan.get('tiktok_privacy'))])
+
+
+def add_channel(run_id, ch):
+    """Phil adds a channel to a course that is already published. Episodes that are public go out at once, the others with their episode."""
+    with file_lock(RUNS / f'{run_id}.publish', timeout=5):
+        s = load_run(run_id)
+        item = missed(s).get(ch)
+        need(item, '这个渠道已经发布过，或不能补发')
+        need(not item['problem'], f'{item["name"]}：{item["problem"]}')
+        item.pop('problem')
+        public = {p['key']: p['when'] for p in (s['publish']['channels'].get('youtube') or {}).get('posts') or []}
+        if all(public.get(p['key'], '') <= soon(20) for p in item['posts']):
+            item['now'] = True
+        for p in item['posts']:
+            p['when'] = soon() if item.get('now') else max(public.get(p['key'], ''), mornings(1)[0])
+        with edit_run(run_id) as live:
+            channels = {**live['publish']['channels'], ch: dict(item, state='PENDING')}
+            live['publish']['channels'] = {c: channels[c] for c in order(s) if c in channels}
+            live.setdefault('history', []).append(dict(time=now(), step='H2', text=f'Phil 批准补发：{item["name"]}'))
+        return item
+
+
+def next_mornings(run_id):
+    """Posts of a course that were never sent and whose time has passed get the next mornings; the others keep theirs."""
+    with edit_run(run_id) as s:
+        late, posts = soon(20), [p for c in s['publish']['channels'].values() if c['state'] in ('PENDING', 'FAILED') for p in c['posts'] if not p.get('post')]
+        keys_ = sorted({p['key'] for p in posts if p['when'] < late})
+        days = dict(zip(keys_, mornings(len(keys_), s['publish'].get('together'))))
+        for p in posts:
+            if p['key'] in days:
+                p['when'] = days[p['key']]
+
+
 # ---------------------------------------------------------------- follow-up
+
+SENT = ('published', 'success', 'completed', 'posted', 'all_success')
+
+
+def due(s):
+    """Channels whose time has come but that are not yet known to be public. After three days only the daily check goes on."""
+    now_, old = soon(0), soon(-3 * 24 * 60)
+    return [ch for ch, c in ((s.get('publish') or {}).get('channels') or {}).items() if s['status'] == 'ACCEPTED' and (
+        c['state'] == 'SCHEDULED' and any(p.get('post') and not p.get('seen') and old < p['when'] <= now_ for p in c['posts'])
+        or ch == 'website' and c['state'] == 'SUBMITTED' and s['publish']['approved'] > (datetime.now().astimezone() - timedelta(days=3)).isoformat())]
+
+
+def look_social(c, only=None):
+    """Ask Socialync about the posts of one channel. 'seen' = it has confirmed that the post is public."""
+    bad = []
+    for p in c['posts']:
+        if not p.get('post') or p.get('seen') or only and p['when'] > only:
+            continue
+        r = call('social', 'GET', f'{social_base()}/posts/{p["post"]}')
+        word = str(r.get('overallStatus') or r.get('status') or '')
+        if word in SENT:
+            p.update(status='已发布', seen=True)
+        elif 'fail' in word or word in ('partial_success', 'cancelled', 'held'):
+            e = r.get('error')
+            why = (e.get('message') if isinstance(e, dict) else e) or word
+            p['status'] = '没有发出'
+            bad.append(f'{p["key"]} 没有发出：{str(why)[:160]}。请到 Socialync 查看')
+        else:
+            p['status'] = '等待发布' if p['when'] > soon(0) else '正在发出'
+    c['error'] = '；'.join(bad)[:400] or None
+    if c['posts'] and all(p.get('seen') for p in c['posts']):
+        c['state'] = 'ONLINE'
+
+
+def find_shorts(run_id):
+    """Socialync does not say where a Short went. The public feed of Phil's channel does: same title, published at that time.
+    Returns how many public Shorts still have no address."""
+    c = ((load_run(run_id).get('publish') or {}).get('channels') or {}).get('shorts') or {}
+    missing = [p for p in c.get('posts') or [] if p.get('seen') and not p.get('url')]
+    channel = missing and youtube.channel()
+    if not channel:
+        return len(missing)
+    import xml.etree.ElementTree as ET
+    code, raw = TRANSPORT('GET', f'https://www.youtube.com/feeds/videos.xml?channel_id={quote(channel["id"])}', None, None, {'User-Agent': 'AI-Workflow/4'})[:2]
+    need(code == 200, 'YouTube 频道列表暂时读不到')
+    ns, found = {'a': 'http://www.w3.org/2005/Atom', 'y': 'http://www.youtube.com/xml/schemas/2015'}, {}
+    for x in ET.fromstring(raw).findall('a:entry', ns):
+        link = x.find('a:link', ns)
+        if '/shorts/' in (link.get('href') if link is not None else ''):
+            found.setdefault(x.findtext('a:title', '', ns).strip(), []).append((x.findtext('a:published', '', ns)[:16], x.findtext('y:videoId', '', ns)))
+    with edit_run(run_id) as live:
+        for p in live['publish']['channels']['shorts']['posts']:
+            hit = [v for when, v in found.get(str(p.get('title')).strip(), []) if when >= p['when'][:16] and re.fullmatch(r'[\w-]{11}', v)]
+            if p.get('seen') and not p.get('url') and len(hit) == 1:
+                p['url'] = f'https://www.youtube.com/shorts/{hit[0]}'
+                missing = [m for m in missing if m['key'] != p['key']]
+    return len(missing)
+
+
+def look_youtube(c):
+    seen = youtube.look([p['post'] for p in c['posts'] if p.get('post')])
+    for p in c['posts']:
+        v = seen.get(p.get('post')) or {}
+        p['status'] = '已公开' if v.get('privacy') == 'public' else v.get('why') or ('等待公开' if v else '在 YouTube 上找不到')
+        p['seen'] = v.get('privacy') == 'public'
+    if c['posts'] and all(p['seen'] for p in c['posts']):
+        c['state'] = 'ONLINE'
+    return seen
+
+
+def refresh(run_id, every=50):
+    """While the page is open: what the platforms say about posts whose time has come. Only reads from them."""
+    with file_lock(RUNS / f'{run_id}.publish', timeout=1):
+        s = load_run(run_id)
+        plan, last = s.get('publish') or {}, (s.get('publish') or {}).get('checked')
+        if last and datetime.fromisoformat(last) > datetime.now().astimezone() - timedelta(seconds=every) or dry() and TRANSPORT is _transport:
+            return {}
+        for ch in due(s):
+            c = plan['channels'][ch]
+            before = c['state']
+            try:
+                if direct(s, ch):
+                    look_youtube(c)
+                elif ch in SOCIAL:
+                    look_social(c, soon(0))
+                elif TRANSPORT('GET', c['url'], None, None, {'User-Agent': 'AI-Workflow/4'})[0] == 200:
+                    c['state'] = 'ONLINE'
+            except Exception:  # no answer now; asked again in a minute
+                continue
+            if c['state'] != before:
+                with edit_run(run_id) as live:
+                    live.setdefault('history', []).append(dict(time=now(), step='H2', text=f'{c["name"]}：已在平台上确认上线'))
+        plan['checked'] = now()
+        with edit_run(run_id) as live:
+            live['publish'] = plan
+        return {ch: c['state'] for ch, c in plan['channels'].items()}
+
 
 def sync_metrics(papers=False):
     """Daily job: confirm what is really online and read the numbers the platforms return. Missing stays missing.
@@ -668,22 +913,9 @@ def sync_metrics(papers=False):
                 continue
             try:
                 if direct(s, ch):
-                    seen = youtube.look([p['post'] for p in c['posts'] if p.get('post')])
-                    for p in c['posts']:
-                        v = seen.get(p.get('post')) or {}
-                        p['status'] = '已公开' if v.get('privacy') == 'public' else v.get('why') or v.get('state') or '在 YouTube 上找不到'
-                    row['youtube_views'] = sum(v['views'] for v in seen.values())
-                    if c['posts'] and all((seen.get(p.get('post')) or {}).get('privacy') == 'public' for p in c['posts']):
-                        c['state'] = 'ONLINE'
+                    row['youtube_views'] = sum(v['views'] for v in look_youtube(c).values())
                 elif ch in SOCIAL:
-                    states = []
-                    for p in c['posts']:
-                        if p.get('post'):
-                            r = call('social', 'GET', f'{social_base()}/posts/{p["post"]}')
-                            p['status'] = r.get('overallStatus') or r.get('status') or p.get('status')
-                            states.append(str(p['status']))
-                    if states and all(x in ('published', 'success', 'completed') for x in states):
-                        c['state'] = 'ONLINE'
+                    look_social(c)
                 elif ch == 'release':
                     r = call('github', 'GET', gh(f'{c["repo"]}/releases/{c["release"]}'))
                     row['downloads'] = sum(a['download_count'] for a in r.get('assets', []) if a['name'].endswith(('.zip', '.exe') if own == 'app' else '.zip'))
@@ -728,7 +960,7 @@ def connections():
             out['social'].update(ok=True, plan=me['plan'], canPost=me['canPost'], remaining=me.get('postsRemaining'), reason=me.get('reason'), profiles=[])
             for p in me['profiles']:
                 acc = call('social', 'GET', f'{social_base()}/connections?profileId={p["id"]}')['data']
-                names = {v: k for k, v in PLATFORM.items()}
+                names = {v: k for k, v in PLATFORM.items() if k != 'shorts'}
                 out['social']['profiles'].append(dict(id=p['id'], name=p.get('name'), accounts={
                     names[a['platform']]: dict(id=a.get('profileId'), name=a.get('profileName'), ok=a['status'] == 'connected') for a in acc if a['platform'] in names}))
         except Exception as e:

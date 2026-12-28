@@ -13,9 +13,16 @@ class Paper: Form {
     static string root=Path.GetFullPath(Path.Combine(dir,@"..\..\"));
     static bool test;
     static string page=new Uri(Path.Combine(dir,"index.html")).AbsoluteUri;
+    static string Python() {
+        // AIWF_PYTHON, then the usual place, then the first Python on PATH
+        var own=Environment.GetEnvironmentVariable("AIWF_PYTHON");
+        if(!string.IsNullOrEmpty(own))return own;
+        var usual=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),@"miniconda3\python.exe");
+        return File.Exists(usual)?usual:"python.exe";
+    }
     static string Worker(string req) {
         if(req.Length>65536)throw new InvalidDataException();
-        var si=new ProcessStartInfo(@"C:\ProgramData\miniconda3\python.exe","-I -B 06_AI_Paper\\engine\\paper_ui.py");
+        var si=new ProcessStartInfo(Python(),"-I -B 06_AI_Paper\\engine\\paper_ui.py");
         si.UseShellExecute=false;si.CreateNoWindow=true;si.WorkingDirectory=root;
         si.RedirectStandardInput=true;si.RedirectStandardOutput=true;si.RedirectStandardError=true;
         using(var p=Process.Start(si)){

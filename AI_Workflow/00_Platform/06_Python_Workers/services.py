@@ -8,11 +8,10 @@ from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import file_lock
+from common import PYTHON, file_lock
 PLATFORM = Path(__file__).resolve().parents[1]
 LOCAL = Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'AI_Workflow'
 NODE = Path(r'C:\Program Files\nodejs\node.exe')
-PYTHON = r'C:\ProgramData\miniconda3\python.exe'
 APPS = {'paperclip': (3100, '/api/health'), 'n8n': (5678, '/healthz/readiness'), 'bridge': (8790, '/health')}
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 

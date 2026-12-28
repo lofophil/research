@@ -19,7 +19,7 @@ import sys, os, re, json, time, shutil, threading, subprocess, argparse, msvcrt,
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I does not add the script folder
 from datetime import datetime, timedelta
-from common import (product_dir, ROOT, RUNS, LOGS, LINES, PROJECT_DIRS, now, sha, safe, write_json, read_json, file_lock,
+from common import (product_dir, ROOT, PYTHON, RUNS, LOGS, LINES, PROJECT_DIRS, now, sha, safe, write_json, read_json, file_lock,
                     registry, roles, expand, validate_registry, path_of, projects, settings, run_path,
                     load_run, edit_run, list_runs, append_usage, usage_entries, usage_summary,
                     role_choice, cross_policy)
@@ -28,7 +28,6 @@ import agent_cli as cli
 import downloader
 from publisher import SECRET
 
-PYTHON = r'C:\ProgramData\miniconda3\python.exe'
 STALE = 180
 GPU_LOCK = ROOT / '05_Management/03_Resource_Scheduling/gpu.lock'
 FINAL = ('ACCEPTED', 'CANCELLED')

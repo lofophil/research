@@ -273,10 +273,11 @@ class DownloadTest(unittest.TestCase):
         """Starts keys.py exactly as the button does, up to the first question; the screen is replaced, nothing is stored."""
         import subprocess
         code = """import sys, runpy, tkinter
-from tkinter import simpledialog
+from tkinter import simpledialog, messagebox
 class Screen:
     def __getattr__(self, name): return lambda *a, **k: 100
 tkinter.Tk = Screen
+messagebox.askyesno = lambda *a, **k: False  # a stored YouTube client: enter it again
 simpledialog.askstring = lambda title, text, **k: print('ASKED', title)
 sys.argv = sys.argv[1:]
 runpy.run_path(sys.argv[0], run_name='__main__')"""

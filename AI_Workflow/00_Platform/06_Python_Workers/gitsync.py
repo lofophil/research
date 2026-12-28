@@ -1,19 +1,21 @@
 """The three daily updates. They share the time and the way of uploading, nothing else (Phil, 2026-12-23):
 
 paper  AI Paper: research repository and the Research pages of the website. Never software.
-app    AI App: approved software (software repository, downloads, its pages) and the lists of the Tools section. Never research.
-course AI Course: the list of published courses and the programs of the workflow, in Phil's repository for courses. A course itself
-       is published at H2 by publisher.py into courses/<name>/, which this update never touches.
+app    AI App: approved software (software repository, downloads, its pages) and the list of the Tools section. Never research or courses.
+course AI Course: the course page of the website (its list with categories and videos), and in Phil's repository for courses the list of
+       courses and the programs of the workflow. A course itself is published at H2 by publisher.py into courses/<name>/, which this
+       update never touches. (Phil, 2026-12-28: moved here from AI App.)
 
 Repository: platform programs, role settings and documents; per research project one merged description, its code, a few
 typical regional figures, and the run records with Phil's review opinions. Website: the project pages in Chinese and,
-translated by the web editor of AI Paper (R7), in English; and the papers that Phil published at H2. The Tools section lists the
-software and courses that Phil published at H2. Nothing else. Everything is updated once a day (agents.json: publishing.sync.hour) or when Phil asks for it.
+translated by the web editor of AI Paper (R7), in English; and the papers that Phil published at H2. Tools lists the
+software and Courses the courses that Phil published at H2. Nothing else. Everything is updated once a day (agents.json: publishing.sync.hour) or when Phil asks for it.
 
 Both places are public, so a file that looks like it holds a key stops the whole sync. Every sync is one normal commit
 (history is never rewritten). A file that Phil edited or deleted on GitHub is left alone and reported.
 
     python gitsync.py run [paper|app|course]   # sync now, without a name all
+    python gitsync.py lists                    # only the course list on the website, after a course went online
     python gitsync.py preview <folder>  # write exactly what would be uploaded, send nothing
 """
 import sys, os, re, json, base64, hashlib, html, subprocess, time
@@ -42,8 +44,8 @@ PLATFORM = ('AI_Studio.md', 'Readme.md', '工作台使用说明.md', 'AI_Workflo
             *('00_Platform/07_System_Configuration/Desktop/' + x for x in ('*.js', '*.css', '*.html', '*.cs', '*.ps1', '*.png', '*.ico', 'LICENSE.txt')),
             '0[13]_*/00_Management/01_Agent_Roles/*.md', '0[13]_*/00_Management/02_Workflows/*.json',
             '05_Management/01_Agent_Registry/agents.yaml', '05_Management/01_Agent_Registry/roles/[!S]*.md',
-            '06_AI_Paper/*.md', '06_AI_Paper/*.cmd', '06_AI_Paper/config/*.json', '06_AI_Paper/engine/*.py',
-            *('06_AI_Paper/app/' + x for x in ('*.js', '*.css', '*.html', '*.cs', '*.ps1')),
+            '06_AI_Paper/*.md', '06_AI_Paper/*.cmd', '06_AI_Paper/requirements.txt', '06_AI_Paper/templates/*.md', '06_AI_Paper/config/*.json', '06_AI_Paper/engine/*.py',
+            *('06_AI_Paper/app/' + x for x in ('*.js', '*.css', '*.html', '*.cs', '*.ps1', '*.ico')),
             '05_Management/02_Task_Registry/run_schema.md', '05_Management/04_Quality_Standards/*.md', '05_Management/05_Permission_Policies/*.md')
 COURSE = ('*.md', 'config/*.json', 'engine/*.py', 'skills/README.md', *('app/' + x for x in ('*.js', '*.css', '*.html', '*.cs', '*.ps1')))  # of 08_AI_Course, without models and other people's texts
 STATUS_TEXT = {'QUEUED': '排队中', 'RUNNING': '进行中', 'WAITING_H1': '等待方向确认', 'WAITING_H2': '等待成品验收', 'PAUSED': '已暂停',
@@ -231,7 +233,13 @@ def build_repo():
         rows.append(f'| [{title}]({base}README.md) | {name} | {progress(s)} |')
     site = registry()['publishing']
     files['README.md'] = '\n'.join([
-        '# research', '', '用 AI 智能体流水线完成的遥感与地学研究。每个项目由 Phil 提出问题、确认方向并验收成品，中间步骤由 AI 角色完成。', '',
+        '# research', '',
+        'Remote-sensing and geoscience research made with **AI Paper**, a workflow that takes a research question to a reproducible English paper draft. A person approves the plan and accepts the paper; AI roles and local programs do the steps in between.', '',
+        '**Use it yourself**', '',
+        '- [Getting started](AI_Workflow/06_AI_Paper/GETTING_STARTED.md): install the program on Windows and run a first question',
+        '- [Task templates](AI_Workflow/06_AI_Paper/templates/README.md): the same steps as English prompts, for any AI assistant and any computer',
+        f'- [OzAtlas]({site["site"]}{site["sync"]["site_path_en"]}): the research projects as web pages', '',
+        '---', '', '用 AI 智能体流水线完成的遥感与地学研究。每个项目由 Phil 提出问题、确认方向并验收成品，中间步骤由 AI 角色完成。', '',
         '## 研究项目', '', '| 项目 | 分类 | 进度 |', '|---|---|---|', *rows, '', f'网页版：{site["site"]}{site["sync"]["site_path"]}', '', '## 目录', '', '| 目录 | 内容 |', '|---|---|',
         '| `projects/<项目>/README.md` | 项目说明，由研究方案整理 |', '| `projects/<项目>/code/` | 项目代码 |', '| `projects/<项目>/figures/` | 典型区域图表 |',
         '| `projects/<项目>/records/` | 运行记录和审核意见 |', '| [`AI_Workflow/`](AI_Workflow/) | 平台程序、角色配置和说明文档，从 [AI_Studio.md](AI_Workflow/AI_Studio.md) 开始看 |', '',
@@ -428,41 +436,75 @@ def products(line):
     return sorted(out, key=lambda x: x[1].get('finished') or '', reverse=True)
 
 
+def category(s):
+    """The category of a course on the website is the project it was made in: (id, names)."""
+    known = registry()['publishing']['course'].get('categories') or {}
+    folder = s['project'].split('/')[-1]
+    name = next((p['name'] for p in projects()['E'] if p['id'] == s['project']), folder)
+    plain = re.sub(r'^\d+_|_Courses$', '', folder)
+    return re.sub(r'[^a-z0-9]+', '-', plain.lower()).strip('-'), known.get(s['project']) or dict(en=plain.replace('_', ' '), zh=name)
+
+
+def course_data(lang):
+    """What the course page of the website shows: every course with its category and its videos on YouTube."""
+    out = []
+    for s, c in products('E'):
+        k, there, videos = c['card'], publisher.online(s), []
+        for ch, kind in (('youtube', 'full'), ('shorts', 'short')):
+            for p in (there.get(ch) or {}).get('posts') or []:
+                m = re.search(r'(?:watch\?v=|shorts/)([\w-]{11})$', p.get('url') or '')
+                if m:
+                    videos.append({'kind': kind, 'key': p['key'], 'title': tidy(str(p['title'])), 'id': m.group(1), 'from': p['when']})
+        cat, names = category(s)
+        out.append(dict(slug=c['prefix'].rstrip('/').split('/')[-1], category=cat, category_name=names[lang], title=tidy(k['title_' + lang]), summary=tidy(k['summary_' + lang]),
+                        date=(c.get('finished') or '')[:10], videos=videos))
+    order_ = {category(dict(project=p['id']))[0]: n for n, p in enumerate(projects()['E'])}
+    return sorted(out, key=lambda x: order_.get(x['category'], 99))
+
+
 def product_cards(line, lang, up=''):
     """up = way from the page to the folder that holds the product folders."""
     out = []
-    for _, c in products(line):
+    for s, c in products(line):
+        tag = f'<div class="tags"><span class="tag">{html.escape(category(s)[1][lang])}</span></div>' if line == 'E' else ''
         k, slug = c['card'], c['prefix'].rstrip('/').split('/')[-1]
-        out.append(f'<a class="card" href="{up}{html.escape(slug)}/index.html"><h3>{html.escape(tidy(k["title_" + lang]))}</h3><p>{html.escape(tidy(k["summary_" + lang]))}</p><div class="meta">{html.escape((c.get("finished") or "")[:10])}</div></a>')
+        out.append(f'<a class="card" href="{up}{html.escape(slug)}/index.html">{tag}<h3>{html.escape(tidy(k["title_" + lang]))}</h3><p>{html.escape(tidy(k["summary_" + lang]))}</p><div class="meta">{html.escape((c.get("finished") or "")[:10])}</div></a>')
     return ''.join(out)
 
 
-SCRIPT = '''/* Generated by AI Workflow: software and courses that were accepted and published. Do not edit, it is rewritten.
+SCRIPT = '''/* Generated by AI Workflow: software that was accepted and published. Do not edit, it is rewritten.
    Loaded by tools/index.html and zh/tools/index.html between content.js and render.js. */
 (function () {
   var OZ = window.OZ; if (!OZ) return;
   var tools = %s;
-  var courses = %s;
   tools.forEach(function (t) {  // a newer version of a tool that content.js describes
     if (t.update) (OZ.tools || []).forEach(function (x) { if (x.id === t.id) ['summary', 'version', 'date', 'download'].forEach(function (k) { if (t[k]) x[k] = t[k]; }); });
   });
   OZ.tools = (OZ.tools || []).concat(tools.filter(function (t) { return !(OZ.tools || []).some(function (x) { return x.id === t.id; }); }));
-  var list = document.querySelector('[data-render="tools-list"]'), zh = document.documentElement.lang.indexOf('zh') === 0;
-  if (!list || !courses.en) return;
-  list.closest('section').insertAdjacentHTML('afterend', zh ? courses.zh : courses.en);
 })();
 '''
 
 
 def product_path(path):
-    """Files of the Tools section that the software update writes; the research update never touches them."""
+    """Files of the Tools and Courses sections; the research update never touches them."""
     pub = registry()['publishing']
-    return path == pub['sync']['list_script'] or path.startswith((pub['site_paths']['E'], 'zh/' + pub['site_paths']['E']))
+    return tools_path(path) or path.startswith((pub['site_paths']['E'], 'zh/' + pub['site_paths']['E']))
+
+
+def tools_path(path):
+    """The one file that the software update writes."""
+    return path == registry()['publishing']['sync']['list_script']
+
+
+def courses_path(path):
+    """The two list pages that the course update writes. The folders of the courses belong to publisher.py."""
+    base = registry()['publishing']['site_paths']['E']
+    return path in (base + 'index.html', 'zh/' + base + 'index.html')
 
 
 def build_products():
-    """Lists of published software and courses. The software appears in the existing Tools list through one small data file."""
-    pub, tools, files, block = registry()['publishing'], [], {}, {}
+    """Published software. It appears in the existing Tools list through one small data file."""
+    pub, tools = registry()['publishing'], []
     for s, c in products('S'):
         k, slug = c['card'], c['prefix'].rstrip('/').split('/')[-1]
         if slug in {t['id'] for t in tools}:  # an upgrade made in a later run has the same page
@@ -476,14 +518,18 @@ def build_products():
         if slug in (pub['app'].get('adopt') or {}):
             item['update'] = True
         tools.append(item)
+    return {pub['sync']['list_script']: (SCRIPT % json.dumps(tools, ensure_ascii=False, indent=2)).encode()}
+
+
+def build_courses():
+    """The list of published courses on the website, with the data that the course page shows."""
+    files, base = {}, registry()['publishing']['site_paths']['E']
     if products('E'):
-        base = pub['site_paths']['E']
         for lang, other in (('en', 'zh'), ('zh', 'en')):
             w, home = WORDS[lang], ('zh/' if lang == 'zh' else '') + base
             files[home + 'index.html'] = _page(lang, home, ('zh/' if other == 'zh' else '') + base, w['courses'], w['courses_intro'], f'''    <section class="page-head"><div class="container"><div class="eyebrow">// COURSES</div><h1>{w["courses"]}</h1><p>{w["courses_intro"]}</p></div></section>
-    <section class="section" style="padding-top:20px"><div class="container"><div class="grid">{product_cards("E", lang)}</div></div></section>''', 'tools')
-            block[lang] = f'<section class="section" id="courses"><div class="container"><div class="section-head"><h2><span class="kicker">// COURSES</span>{w["courses"]}</h2><a href="../{base}index.html">{w["all_courses"]} →</a></div><div class="grid">{product_cards("E", lang, "../" + base)}</div></div></section>'
-    files[pub['sync']['list_script']] = (SCRIPT % tuple(json.dumps(x, ensure_ascii=False, indent=2) for x in (tools, block))).encode()
+    <section class="section" style="padding-top:20px"><div class="container"><div class="grid">{product_cards("E", lang)}</div></div></section>
+    <script type="application/json" id="course-data">{json.dumps(course_data(lang), ensure_ascii=False).replace("<", chr(92) + "u003c")}</script>''', 'tools')
     return files
 
 
@@ -604,7 +650,7 @@ def push(repo, branch, files, prefix, message, own=lambda path: True, before_spl
             send[path], state[path] = data, mine
     gone = [p for p in old if p not in files and remote.get(p, {}).get('sha') == old[p]]
     result = dict(commit=None, changed=len(send), removed=len(gone), skipped=skipped, files=len(files))
-    if not send and not gone:
+    if not send and not gone and set(state) <= set(old):  # an equal file that somebody else put there is written down once, so it can be updated later
         return result
     send[prefix + STATE] = json.dumps(dict(note='自动同步记录，请勿修改', files={**other, **state}), ensure_ascii=False, indent=1).encode()
     tree, batches, size = [dict(path=p, mode='100644', type='blob', sha=None) for p in gone], [], 0
@@ -689,8 +735,37 @@ def publish_software():
     return notes
 
 
+def push_courses():
+    """The course list of the website. First the addresses of new Shorts, which YouTube shows a minute or two after they went out."""
+    for s, _ in products('E'):
+        try:
+            publisher.find_shorts(s['id'])
+        except Exception:  # the list goes online without them and is completed the next day
+            pass
+    pub = registry()['publishing']
+    with file_lock(publisher.GIT_LOCK, timeout=600):
+        files = build_courses()
+        check(files)
+        return push(pub['site_repo'], pub['site_branch'], files, pub['site_paths']['E'], 'Update (courses)', own=courses_path, before_split=pub['site_paths']['S'])
+
+
+def sync_lists(wait=45):
+    """A course went online: its videos appear on the website now, not only the next morning."""
+    if not ready('course') or not keys.bound('github'):
+        return None
+    with file_lock(EN.parent / 'course.lock', timeout=300):
+        for _ in range(4):
+            try:
+                if not sum(publisher.find_shorts(s['id']) for s, _ in products('E')):
+                    break
+            except Exception:
+                pass
+            time.sleep(wait)
+        return push_courses()
+
+
 def sync_software():
-    """The daily update of AI App: approved software first, then the lists of the Tools section."""
+    """The daily update of AI App: approved software first, then the list of the Tools section."""
     lock = file_lock(EN.parent / 'software.lock', timeout=0.2)
     try:
         lock.__enter__()
@@ -706,7 +781,7 @@ def sync_software():
             with file_lock(publisher.GIT_LOCK, timeout=600):
                 files = build_products()
                 check(files)
-                r = push(pub['site_repo'], pub['site_branch'], files, pub['site_paths']['S'], 'Daily update (tools)', own=product_path, before_split=pub['sync']['site_path'])
+                r = push(pub['site_repo'], pub['site_branch'], files, pub['site_paths']['S'], 'Daily update (tools)', own=tools_path, before_split=pub['sync']['site_path'])
             out.update(last_ok=now(), site=dict(r, commit=r['commit'] or (out.get('site') or {}).get('commit'), time=now(), url=pub['site'] + 'zh/' + pub['site_paths']['S']))
         except Exception as e:
             out['error'] = (str(e) or type(e).__name__)[:400]
@@ -718,7 +793,7 @@ def sync_software():
 
 
 def sync_course():
-    """The daily update of AI Course: one commit in the course repository, never inside courses/."""
+    """The daily update of AI Course: the course repository, never inside courses/, and the course list of the website. If one fails the other still goes on."""
     lock = file_lock(EN.parent / 'course.lock', timeout=0.2)
     try:
         lock.__enter__()
@@ -726,7 +801,7 @@ def sync_course():
         return read_json(COURSE_STATUS, {}) or {}
     try:
         old = read_json(COURSE_STATUS, {}) or {}
-        out = dict({k: old.get(k) for k in ('last_ok', 'repo')}, started=now(), error=None)
+        out = dict({k: old.get(k) for k in ('last_ok', 'repo', 'site')}, started=now(), error=None)
         write_json(COURSE_STATUS, dict(out, running=True))
         try:
             repo = registry()['publishing']['course']['repo']
@@ -734,9 +809,17 @@ def sync_course():
                 files = build_course()
                 check(files)
                 r = push(repo, None, files, '', 'Daily update', own=lambda p: not p.startswith('courses/'))
-            out.update(last_ok=now(), repo=dict(r, commit=r['commit'] or (out.get('repo') or {}).get('commit'), time=now(), url=f'https://github.com/{repo}'))
+            out.update(repo=dict(r, commit=r['commit'] or (out.get('repo') or {}).get('commit'), time=now(), url=f'https://github.com/{repo}'))
         except Exception as e:
             out['error'] = (str(e) or type(e).__name__)[:400]
+        try:
+            publisher.need(keys.bound('github'), '网站令牌未绑定，课程页没有更新')
+            r, pub = push_courses(), registry()['publishing']
+            out['site'] = dict(r, commit=r['commit'] or (out.get('site') or {}).get('commit'), time=now(), url=pub['site'] + 'course/')
+        except Exception as e:
+            out['error'] = '；'.join(x for x in (out['error'], f'网站课程页：{(str(e) or type(e).__name__)[:300]}') if x)
+        if not out['error']:
+            out['last_ok'] = now()
         out['finished'] = now()
         write_json(COURSE_STATUS, out)
         return out
@@ -796,9 +879,9 @@ def kick(*parts):
 
 def trigger(part):
     """Sync in a process of its own so nothing waits for GitHub."""
-    if os.environ.get('AIWF_NOSPAWN') or os.environ.get('AIWF_NOSYNC') or not ready(part):
+    if os.environ.get('AIWF_NOSPAWN') or os.environ.get('AIWF_NOSYNC') or not ready('course' if part == 'lists' else part):
         return False
-    subprocess.Popen([sys.executable, '-I', '-B', str(Path(__file__).resolve()), 'run', part], cwd=str(ROOT), close_fds=True,
+    subprocess.Popen([sys.executable, '-I', '-B', str(Path(__file__).resolve()), *(['lists'] if part == 'lists' else ['run', part])], cwd=str(ROOT), close_fds=True,
                      creationflags=0x00000008 | 0x00000200 | getattr(subprocess, 'CREATE_NO_WINDOW', 0),
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return True
@@ -824,13 +907,15 @@ def view(part='paper'):
 if __name__ == '__main__':
     sys.stdout.reconfigure(encoding='utf-8')
     if sys.argv[1:2] == ['preview'] and len(sys.argv) == 3:
-        for name, files in (('repo', build_repo()), ('site', build_site()), ('tools', build_products()), ('course', build_course())):
+        for name, files in (('repo', build_repo()), ('site', build_site()), ('tools', build_products()), ('courses', build_courses()), ('course', build_course())):
             check(files)
             for path, data in files.items():
                 target = Path(sys.argv[2]) / name / path
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(data)
             print(name, len(files), 'files', round(sum(map(len, files.values())) / 1e6, 2), 'MB')
+    elif sys.argv[1:] == ['lists']:
+        print(json.dumps(sync_lists(), ensure_ascii=False, indent=2))
     elif sys.argv[1:2] == ['run'] and set(sys.argv[2:]) <= set(PARTS):
         for part in sys.argv[2:] or ('app', 'course', 'paper'):  # without a name: also what an older program that is still running asks for
             if ready(part):

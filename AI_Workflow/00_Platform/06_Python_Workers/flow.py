@@ -58,6 +58,29 @@ def makers(steps, sid):
     return [x for x in steps if x in up and x not in early and steps[x]['kind'] == 'work']
 
 
+def restarts(steps, sid):
+    """Where an answer of Phil may restart: also a program step, which then runs again without any model."""
+    up, first = above(steps, sid) | {sid}, steps[sid]['phase'] > 1
+    return [x for x in steps if x in up and not (first and steps[x]['phase'] == 1) and steps[x]['kind'] in ('work', 'auto', 'package')]
+
+
+def lacking(s, step):
+    """Files of this step that later steps need and that do not exist."""
+    return [p for o in step['outputs'] if not (ROOT / s['project'] / (p := path_of(o['path'], s['id']))).exists()]
+
+
+def as_is(s, step):
+    """Phil takes the result of this step as it is: its problems are noted and the next steps start."""
+    r = s['steps'][step['id']]
+    issues = [dict(severity=i.get('severity', 'major'), detail=str(i.get('detail', ''))[:500]) for i in (r.get('verdict') or {}).get('issues', [])] + [dict(severity='major', detail=str(p)[:500]) for p in r.get('problems') or []]
+    s['open_issues'] += [dict(i, step=step['id']) for i in issues]
+    for k in ('ask', 'job', 'hold', 'answer'):
+        r.pop(k, None)
+    s['feedback'].pop(step['id'], None)  # settled, so it is not raised again later
+    r['status'] = 'done'
+    return len(issues)
+
+
 def beating(s):
     hb = (s.get('runner') or {}).get('heartbeat')
     return bool(hb) and datetime.now().astimezone() - datetime.fromisoformat(hb) < timedelta(seconds=base.STALE)
@@ -326,7 +349,7 @@ class Flow:
             lines.append(self.verdict_text(path_of(REPORT, run) + f'verdicts/{step["id"]}.json', step['rework'], '先写上面的报告，再'))
         else:
             lines.append(f'# 完成方式\n产物全部完成后，把步骤报告写到 {path_of(REPORT, run)}steps/{step["id"]}.json（UTF-8 JSON）：\n'
-                         '{"status":"done 或 blocked","summary":"做了什么、结果如何","question":"仅 blocked 时：需要 Phil 决定的问题、选项和推荐，否则为空","open_issues":["遗留问题，没有就写空数组"]}\n'
+                         '{"status":"done 或 blocked","summary":"做了什么、结果如何","question":"仅 blocked 时：需要 Phil 决定的问题、选项和推荐，否则为空","open_issues":["遗留问题，没有就写空数组"],"no_change":"平时为空。只有意见明确要求本步骤不改，或要改的只是其他步骤的文件，因此本步骤产物与上一版完全相同时，才写原因"}\n'
                          '不得用占位内容冒充完成。最后一条回复只写一句话摘要。')
         return '\n\n'.join(lines)
 
@@ -346,7 +369,7 @@ class Flow:
 
     def diagnosis_prompt(self, s, step, cfg, answer=None):
         steps, rec = self.by_id(s, cfg), s['steps'][step['id']]
-        allowed = makers(steps, step['id'])
+        allowed = (restarts if answer else makers)(steps, step['id'])
         path = path_of(REPORT, s['id']) + f'diagnosis/{step["id"]}.json'
         past = [h for h in s['history'] if h.get('step') == step['id']][-10:]
         issues = (rec.get('verdict') or {}).get('issues') or []
@@ -362,7 +385,8 @@ class Flow:
                          '答复改变了更早的安排时，从最早需要修改的步骤重做；否则从当前步骤接着做。只有答复无法执行或自相矛盾时才写 needs_phil=true。')
         lines.append(f'# 完成方式\n只写诊断，不修改任何产物。写到 {path}（UTF-8 JSON）：\n'
                      f'{{"root_cause":"根因，两三句话","restart_step":"从哪一步重做，限 {"、".join(allowed)}；重做解决不了时为 null","fix_instructions":"给重做者的具体指令，写明哪些已完成的部分保留不动",'
-                     '"needs_phil":false,"phil_question":"需要 Phil 决定时：问题、选项 A/B/C 和推荐，让他不看其他文件也能选"}\n最后一条回复只写一句话结论。')
+                     '"needs_phil":false,"phil_question":"需要 Phil 决定时：问题、选项 A/B/C 和推荐，让他不看其他文件也能选"' + (',"accept_as_is":false' if answer else '') + '}\n'
+                     + ('accept_as_is：只有 Phil 明确表示本步骤按现状接受、不再修改时才写 true，程序随即把本步骤记为完成并执行后面的步骤，不会重做；否则写 false。\n' if answer else '') + '最后一条回复只写一句话结论。')
         return '\n\n'.join(x for x in lines if x)
 
     # ------------------------------------------------ Phil
@@ -502,17 +526,12 @@ class Flow:
         note = base.decision_note(note)
         with edit_run(run_id) as s:
             step, r = self.blocked_step(s, sid)
-            missing = [path_of(o['path'], s['id']) for o in step['outputs'] if not (ROOT / s['project'] / path_of(o['path'], s['id'])).exists()]
-            if missing:
+            if missing := lacking(s, step):
                 raise ValueError('这一步还缺少后面要用的文件，不能跳过：' + '、'.join(missing[:3]))
-            issues = [dict(severity=i.get('severity', 'major'), detail=str(i.get('detail', ''))[:500]) for i in (r.get('verdict') or {}).get('issues', [])] + [dict(severity='major', detail=str(p)[:500]) for p in r.get('problems') or []]
-            s['open_issues'] += [dict(i, step=sid) for i in issues]
             base.record_decision(s, step['title'], 'answer', note)
-            for k in ('ask', 'job', 'hold'):
-                r.pop(k, None)
-            r['status'] = 'done'
+            n = as_is(s, step)
             s.update(status='QUEUED', paused=False)
-            event(s, f'Phil 同意「{step["title"]}」带着 {len(issues)} 项问题继续', sid)
+            event(s, f'Phil 同意「{step["title"]}」带着 {n} 项问题继续', sid)
         return self.wake(run_id)
 
     def pause(self, run_id, at_once=False):
@@ -1076,7 +1095,11 @@ class Engine:
                 problems += self.step_problems(load_run(self.id), step)
             before = {o['path']: o['sha256'] for o in (s['steps'][step['id']].get('previous') or {}).get('outputs') or []}
             if before and files and any(str(f['from']).startswith('Phil') for f in s['feedback'].get(step['id'], [])) and all(before.get(o['path']) == o['sha256'] for o in files) and len(before) == len(files):
-                problems.append('Phil 要求修改，但产物与上一版完全相同')
+                why = str((report or {}).get('no_change') or '').strip()
+                if why and not problems:  # nothing had to change here; the reason is shown to Phil
+                    report['open_issues'] = [*(x if isinstance(x := report.get('open_issues'), list) else []), f'按意见核对后没有改动：{why[:400]}']
+                elif not why:
+                    problems.append('Phil 要求修改，但产物与上一版完全相同。确实不需要改动时，在步骤报告的 no_change 写明原因；否则按意见修改')
             u = out.get('usage') or {}
             res = dict(provider=p, report=report, problems=problems, outputs=files, seconds=out.get('seconds'), model=u.get('model'), effort=u.get('effort'), summary=str((report or {}).get('summary') or out.get('text', ''))[:600])
         return self.check(s, step, res, token, stop) if not review and not res['problems'] and self.needs_check(s, step, res['provider']) else res
@@ -1175,11 +1198,15 @@ class Engine:
         ask = d.get('phil_question') if d.get('needs_phil') else None
         s['diagnosis'][sid] = {k: d.get(k) for k in ('root_cause', 'restart_step', 'fix_instructions', 'needs_phil', 'phil_question', 'provider')}
         may = makers(steps, sid)
-        target = d.get('restart_step') if d.get('restart_step') in may else None
+        target = d.get('restart_step') if d.get('restart_step') in (restarts(steps, sid) if job == 'answer' else may) else None
         if job == 'answer':
             note = r.pop('answer', '')
             if ask:
                 return self.block(s, step, ask, 'question', d.get('root_cause'))
+            if d.get('accept_as_is') is True and step['kind'] in ('work', 'review') and not lacking(s, step):
+                n = as_is(s, step)
+                s['diagnosed'].pop(sid, None)
+                return event(s, f'{judge} 已读你的意见 → 「{step["title"]}」按现状接受（带着 {n} 项问题），继续后面的步骤', sid)
             target = target or (sid if step['kind'] == 'work' else may[-1])
             say(s, target, f'Phil（经 {judge} 转达）', f'Phil 的原话：{note}\n已完成且不受影响的部分保留。' + (f'\n{judge} 的安排：{d["fix_instructions"]}' if d.get('fix_instructions') else ''))
             s['diagnosed'].pop(sid, None)

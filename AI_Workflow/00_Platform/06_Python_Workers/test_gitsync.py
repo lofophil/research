@@ -212,7 +212,7 @@ class GitSyncTest(unittest.TestCase):
 
     def test_published_products_join_the_lists(self):
         script = common.registry()['publishing']['sync']['list_script']
-        both = lambda: (gitsync.sync_software(), gitsync.sync())[1]
+        both = lambda: (gitsync.sync_software(), gitsync.sync_course(), gitsync.sync())[2]
         both()
         self.assertIn('var tools = []', self.git.file(SITE, script).decode())
         self.assertNotIn('courses/index.html', self.git.tree(SITE))
@@ -233,11 +233,39 @@ class GitSyncTest(unittest.TestCase):
         js = read(script)
         self.assertEqual(js.count('"id":'), 1)
         self.assertIn('https://github.com/x/y.zip', js)
-        self.assertNotIn('<b>item', js.split('var courses')[1])
+        self.assertNotIn('courses', js)
+        self.assertNotIn('<b>item', read('courses/index.html'))
         with common.edit_run(rid) as r:  # while it is being corrected the public version stays listed
             r.update(status='RUNNING', revisions=[dict(publish=r.pop('publish'), before={})])
         both()
         self.assertIn('好成品', read('zh/research/index.html'))
+
+    def test_videos_and_categories_of_courses(self):
+        posts = lambda *x: dict(state='ONLINE', posts=[dict(key=k, title=t, when='2026-12-28T01:40:03Z', seen=True, **u) for k, t, u in x])
+        rid = self.published('E', youtube=posts(('ep01', 'One </script><b> | Ep 1', dict(url='https://www.youtube.com/watch?v=abcdefghij1'))), shorts=posts(('ep01', 'Short "one"', {}), ('ep02', 'Twice', {})))
+        entry = lambda t, v, kind, when: f'<entry><yt:videoId>{v}</yt:videoId><title>{t}</title><link rel="alternate" href="https://www.youtube.com/{kind}{v}"/><published>{when}</published></entry>'
+        feed = '<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns="http://www.w3.org/2005/Atom">' + entry('Short "one"', 'oldoldoldol', 'shorts/', '2026-01-01T00:00:00+00:00') + entry('Short "one"', 'watchwatch1', 'watch?v=', '2026-12-28T01:40:41+00:00') + '%s</feed>'
+        news, old, channel = [''], publisher.TRANSPORT, publisher.youtube.channel
+        publisher.youtube.channel = lambda: dict(id='UC1', title='PL&RS')
+        publisher.TRANSPORT = lambda method, url, *a: (200, (feed % news[0]).encode()) if 'feeds/videos.xml' in url else old(method, url, *a)
+        read = lambda path: json.loads(self.git.file(SITE, path).decode().split('id="course-data">')[1].split('</script>')[0])
+        try:
+            gitsync.sync_software()
+            self.assertNotIn('courses/index.html', self.git.tree(SITE))  # software has nothing to do with courses
+            gitsync.push_courses()
+            c, = read('courses/index.html')
+            self.assertEqual([(v['kind'], v['id']) for v in c['videos']], [('full', 'abcdefghij1')])  # the Shorts are not in the feed yet
+            self.assertEqual(c['videos'][0]['title'], 'One </script><b> | Ep 1')
+            news[0] = entry('Short "one"', 'shortshort1', 'shorts/', '2026-12-28T01:40:41+00:00') + entry('Twice', 'twicetwice1', 'shorts/', '2026-12-28T01:41:00+00:00') + entry('Twice', 'twicetwice2', 'shorts/', '2026-12-28T01:42:00+00:00')
+            gitsync.sync_lists(wait=0)
+            c, = read('zh/courses/index.html')
+            self.assertEqual([(v['kind'], v['id']) for v in c['videos']], [('full', 'abcdefghij1'), ('short', 'shortshort1')])  # two of the same name: no guess
+            project = common.load_run(rid)['project']
+            self.assertEqual(c['category_name'], common.registry()['publishing']['course']['categories'].get(project, {}).get('zh') or next(p['name'] for p in common.projects()['E'] if p['id'] == project))
+            self.assertEqual(gitsync.category(dict(project='03_Education/05_AI')), ('ai', dict(en='AI workflows', zh='AI 工作流')))
+            self.assertEqual(gitsync.category(dict(project='03_Education/06_New_Topic'))[0::1], ('new-topic', dict(en='New Topic', zh='06_New_Topic')))
+        finally:
+            publisher.TRANSPORT, publisher.youtube.channel = old, channel
 
     def test_each_update_leaves_the_other_alone(self):
         pub = common.registry()['publishing']
@@ -266,6 +294,22 @@ class GitSyncTest(unittest.TestCase):
         files = gitsync.build_repo()
         self.assertFalse([p for p in files if '02_Software' in p or '07_AI_App' in p or 'AI_App' in p or '08_AI_Course' in p])
 
+    def test_repository_tells_others_how_to_use_it(self):
+        home = common.ROOT / '06_AI_Paper'
+        for rel in ('GETTING_STARTED.md', 'requirements.txt', 'templates/README.md', 'app/AI_Paper.ico', 'app/AI_Paper.exe', 'runs/x.json'):
+            (home / rel).parent.mkdir(parents=True, exist_ok=True)
+            (home / rel).write_text('x', encoding='utf-8')
+        files = gitsync.build_repo()
+        (home / 'runs/x.json').unlink()
+        for rel in ('GETTING_STARTED.md', 'requirements.txt', 'templates/README.md', 'app/AI_Paper.ico'):
+            self.assertIn('AI_Workflow/06_AI_Paper/' + rel, files)
+        self.assertFalse([p for p in files if p.endswith('.exe') or '/runs/' in p])
+        page = files['README.md'].decode()
+        for link in re.findall(r'\]\((AI_Workflow/06_AI_Paper/[^)]+)\)', page):
+            self.assertIn(link, files)
+        self.assertIn('GETTING_STARTED.md', page)
+
+    @unittest.skipUnless((common.ROOT / '08_AI_Course/config/course.json').is_file(), 'this copy holds AI Paper only')
     def test_course_repository(self):
         home = common.ROOT / '08_AI_Course'
         for rel, text in (('README.md', '# AI Course'), ('engine/course.py', 'print(1)'), ('skills/README.md', '来源'), ('skills/other.md', 'PRIVATE'), ('studio/model.py', 'PRIVATE'), ('runs/x.json', 'PRIVATE'), ('config/studio.json', '{}')):
@@ -273,8 +317,14 @@ class GitSyncTest(unittest.TestCase):
             (home / rel).write_text(text, encoding='utf-8')
         self.git.put(COURSE, 'courses/item-e/README.md', b'published at H2')
         self.published('E')
-        others = [self.git.repos[r]['head'] for r in (REPO, SITE)]
+        gitsync.sync_software()
+        # a list page that was put there by hand and is equal is taken over and can be updated later
+        self.git.put(SITE, 'courses/index.html', gitsync.build_courses()['courses/index.html'])
+        tools = self.git.file(SITE, common.registry()['publishing']['sync']['list_script'])
         out = gitsync.sync_course()
+        others = [self.git.repos[r]['head'] for r in (REPO, SITE)]
+        self.assertEqual((out['site']['skipped'], self.git.file(SITE, common.registry()['publishing']['sync']['list_script'])), ([], tools))
+        self.assertIn('zh/courses/index.html', self.git.tree(SITE))
         self.assertEqual((out['error'], out['repo']['skipped']), (None, []))
         tree = self.git.tree(COURSE)
         self.assertTrue({'README.md', 'workflow/README.md', 'workflow/engine/course.py', 'workflow/skills/README.md', 'workflow/config/course.json', 'workflow/config/studio.json'} <= set(tree))
@@ -289,7 +339,12 @@ class GitSyncTest(unittest.TestCase):
         self.assertIn(b'## Courses', self.git.file(COURSE, 'README.md'))
         self.assertIn('workflow/engine/course.py', self.git.tree(COURSE))
         del self.git.repos[COURSE]  # Phil has not made it yet
+        with common.edit_run(next(s['id'] for s, _ in gitsync.products('E'))) as r:
+            r['publish']['channels']['website']['card']['title_en'] = 'A better title'
+        gitsync.sync_software()
+        self.assertNotIn(b'A better title', self.git.file(SITE, 'courses/index.html'))
         out = gitsync.sync_course()
+        self.assertIn(b'A better title', self.git.file(SITE, 'courses/index.html'))  # one failing does not stop the other
         self.assertIn('请先新建这个库', out['error'])
         self.assertTrue(out['last_ok'])
 

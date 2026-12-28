@@ -1,14 +1,14 @@
 """Subscription agent gateway: runs Claude Code or Codex as a working agent inside one project folder.
 
 No API keys and no paid endpoints: both CLIs use the existing logged-in subscriptions."""
-import os, re, json, glob, subprocess, tempfile, threading, time
+import os, re, json, glob, shutil, subprocess, tempfile, threading, time
+import importlib.util
 from datetime import datetime, timedelta
 from pathlib import Path
-from common import ROOT, LOGS, registry, settings, read_json, write_json, file_lock
+from common import ROOT, LOGS, PYTHON, CONDA, registry, settings, read_json, write_json, file_lock
 
 PROVIDERS = ('claude', 'codex')
 LABEL = {'claude': 'Claude Code', 'codex': 'Codex'}
-CONDA = Path(r'C:\ProgramData\miniconda3')
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
@@ -238,23 +238,27 @@ def remember(provider, model, asked=None):
 def toolbox():
     """Tools the agents may call, detected on this machine (no installs)."""
     media = CONDA / 'envs/podcast-video'
+    own = settings().get('research_python')  # another computer: python paper.py setup --research-python ...
+
+    def place(usual, name):
+        return Path(usual) if Path(usual).exists() else Path(shutil.which(name) or usual)
     found = {
-        'python': CONDA / 'python.exe',
-        'python_research': CONDA / 'envs/sierraleone/python.exe',
+        'python': Path(PYTHON),
+        'python_research': Path(own) if own else CONDA / 'envs/sierraleone/python.exe',
         'python_media': media / 'python.exe',
         'ffmpeg': media / 'Library/bin/ffmpeg.exe',
         'ffprobe': media / 'Library/bin/ffprobe.exe',
         'dotnet': Path(r'C:\Program Files\dotnet\dotnet.exe'),
-        'soffice': Path(r'C:\Program Files\LibreOffice\program\soffice.exe'),
-        'git': Path(r'C:\Program Files\Git\cmd\git.exe'),
+        'soffice': place(r'C:\Program Files\LibreOffice\program\soffice.exe', 'soffice'),
+        'git': place(r'C:\Program Files\Git\cmd\git.exe', 'git'),
         'bash': Path(r'C:\Program Files\Git\bin\bash.exe'),
-        'node': Path(r'C:\Program Files\nodejs\node.exe'),
+        'node': place(r'C:\Program Files\nodejs\node.exe', 'node'),
     }
     return {k: (str(v) if v.exists() else None) for k, v in found.items()}
 
 
 TOOL_NOTES = {
-    'python': '通用 Python（numpy、scipy、matplotlib、python-docx、pywin32/SAPI 语音、rasterio、torch）',
+    'python': '通用 Python',
     'python_research': '科研环境（遥感/GDAL/rasterio）',
     'python_media': '媒体环境（manim 0.21、faster-whisper；无 LaTeX，Manim 请用 Text 而非 MathTex）',
     'ffmpeg': '视频合成与转码', 'ffprobe': '读取音视频时长',
@@ -263,11 +267,15 @@ TOOL_NOTES = {
     'git': '本地版本控制（不得推送远程）', 'bash': 'Git Bash', 'node': 'Node.js'}
 
 
+PACKAGES = {'numpy': 'numpy', 'scipy': 'scipy', 'pandas': 'pandas', 'matplotlib': 'matplotlib', 'docx': 'python-docx', 'win32com': 'pywin32/SAPI 语音', 'rasterio': 'rasterio', 'torch': 'torch'}
+
+
 def toolbox_text():
     lines = []
+    have = '、'.join(v for k, v in PACKAGES.items() if importlib.util.find_spec(k))
     for k, v in toolbox().items():
         if v:
-            lines.append(f'- {k}: "{v}" — {TOOL_NOTES.get(k, "")}')
+            lines.append(f'- {k}: "{v}" — {TOOL_NOTES.get(k, "")}{f"（{have}）" if k == "python" and have else ""}')
         else:
             lines.append(f'- {k}: 未安装（不要假设可用，需要时在报告中列为阻塞项）')
     lines.append('- TTS：Windows SAPI（中文 Microsoft Huihui、英文 Microsoft Zira），在通用 Python 中用 win32com.client.Dispatch("SAPI.SpVoice") 输出 WAV')

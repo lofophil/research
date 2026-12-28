@@ -224,6 +224,19 @@ class PaperTest(unittest.TestCase):
         self.assertEqual(paper.run(rid, a), 'WAITING_H2')
         self.assertIn('选 A', a.prompts[('experiment', 'make')][-1])
 
+    def test_phil_accepts_a_step_as_it_is(self):
+        a = Agent()
+        a.say[('method', 'make')] = [dict(report=dict(status='blocked', summary='不确定', question='可以吗'))]
+        a.say[('method', 'diagnosis')] = [dict(report=dict(needs_phil=True, phil_question='可以吗？'))]
+        a.say[('method', 'answer')] = [dict(report=dict(accept_as_is=True))]
+        rid, _ = self.new(a)
+        self.assertEqual(paper.run(rid, a), 'BLOCKED')
+        count = lambda job: sum(x == 'method' and j == job for x, _, j in a.calls)
+        n = count('make')
+        paper.decide(rid, 'method', '按现状接受')
+        self.assertEqual(paper.run(rid, a), 'WAITING_H2', common.load_run(rid).get('error'))
+        self.assertEqual((count('make'), count('answer')), (n, 1))
+
     def test_blocked_step_waits_alone(self):
         a = Agent()
         a.say[('data-aa', 'make')] = [dict(nothing=True, report=dict(status='blocked', summary='许可不明', question='能用吗'))]
@@ -550,6 +563,63 @@ class PaperTest(unittest.TestCase):
         self.assertEqual(spawned, [('run', rid)])
         self.assertEqual(paper.run(rid, a), 'WAITING_H2')
         self.assertIn('上次执行中断', a.prompts[('literature', 'make')][0])
+
+
+class CommandLineTest(unittest.TestCase):
+    """Without the window, on a computer that is not Phil's."""
+    def call(self, *args):
+        import io, contextlib
+        class Out(io.StringIO):
+            reconfigure = lambda self, **k: None
+        with contextlib.redirect_stdout(Out()) as out:
+            code = paper.main(list(args))
+        return code, out.getvalue()
+
+    def tearDown(self):
+        common.save_settings(dict(language='zh', claude=True, codex=True, research_python=''))
+
+    def test_first_start_and_both_decisions(self):
+        old = cli.auth_status
+        cli.auth_status = lambda p: (p == 'claude', '')
+        try:
+            text = self.call('setup', '--language', 'en', '--project', 'Hot days')[1]
+        finally:
+            cli.auth_status = old
+        self.assertIn('Only one AI platform', text)
+        self.assertEqual((common.settings()['language'], common.settings()['codex']), ('en', False))
+        pid = next(p['id'] for p in common.projects()['R'] if p['name'] == 'Hot days')
+        self.assertTrue((common.ROOT / pid / '01_Raw_Data').is_dir())
+        a = Agent(decisions=[dict(id='D1', question='Which station?', options=[dict(id='A', text='North'), dict(id='B', text='South')], recommend='B', why='longer')])
+        rid = paper.new_run('Did hot days increase?', pid)['id']
+        self.assertEqual(paper.run(rid, a), 'WAITING_H1')
+        text = self.call('show', rid)[1]
+        self.assertTrue('D1: Which station?' in text and 'B) South   (recommended)' in text and f'00_Requirements/{rid}/plan.md' in text)
+        self.assertEqual(self.call('approve', rid, 'H1')[0], 1)  # an open decision
+        self.assertFalse(self.call('approve', rid, 'H1', '--choose', 'D1=B')[0])
+        self.assertEqual(paper.run(rid, a), 'WAITING_H2')
+        self.assertEqual({p for _, p, _ in a.calls}, {'claude'})  # one platform is enough
+        self.assertTrue(all('# Language' in x for v in a.prompts.values() for x in v))
+        self.assertIn('manuscript.pdf', self.call('show', rid)[1])
+        self.assertFalse(self.call('approve', rid, 'H2')[0])
+        s = common.load_run(rid)
+        self.assertEqual((s['status'], s.get('publish')), ('ACCEPTED', None))
+
+    def test_language_is_off_by_default(self):
+        s = paper.new_run('植被覆盖与侵蚀')
+        self.assertNotIn('# Language', '\n'.join(paper.header(s, paper.role_of('R1'), paper.paper())))
+
+    def test_templates_match_the_steps(self):
+        folder = HERE.parent / 'templates'
+        for step in paper.paper()['steps']:
+            if step['kind'] not in ('work', 'review'):
+                continue
+            files = list(folder.glob(f'[0-9][0-9]_{step["id"]}.md'))
+            self.assertEqual(len(files), 1, step['id'])
+            text = files[0].read_text(encoding='utf-8')
+            self.assertFalse(re.search('[\u4e00-\u9fff]', text), step['id'])
+            for o in step['outputs']:
+                if '/site/zh/' not in o['path']:
+                    self.assertIn(o['path'], text, step['id'])
 
 
 class AutoTest(unittest.TestCase):

@@ -1,5 +1,15 @@
 # research
 
+Remote-sensing and geoscience research made with **AI Paper**, a workflow that takes a research question to a reproducible English paper draft. A person approves the plan and accepts the paper; AI roles and local programs do the steps in between.
+
+**Use it yourself**
+
+- [Getting started](AI_Workflow/06_AI_Paper/GETTING_STARTED.md): install the program on Windows and run a first question
+- [Task templates](AI_Workflow/06_AI_Paper/templates/README.md): the same steps as English prompts, for any AI assistant and any computer
+- [OzAtlas](https://ozatlas.github.io/research/): the research projects as web pages
+
+---
+
 用 AI 智能体流水线完成的遥感与地学研究。每个项目由 Phil 提出问题、确认方向并验收成品，中间步骤由 AI 角色完成。
 
 ## 研究项目

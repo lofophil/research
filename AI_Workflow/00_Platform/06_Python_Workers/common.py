@@ -2,11 +2,13 @@
 
 Single source of truth: 00_Platform/07_System_Configuration/agents.json.
 AIWF_ROOT may point to another root (used by the tests)."""
-import json, os, re, hashlib, msvcrt, time, contextlib, copy
+import json, os, re, sys, hashlib, msvcrt, time, contextlib, copy
 from pathlib import Path
 from datetime import datetime
 
 ROOT = Path(os.environ.get('AIWF_ROOT') or Path(__file__).resolve().parents[2]).resolve()
+PYTHON = str(Path(sys.executable).with_name('python.exe')) if Path(sys.executable).with_name('python.exe').is_file() else sys.executable  # the Python that runs this program, also when pythonw started it
+CONDA = Path(os.environ.get('AIWF_CONDA') or sys.base_prefix)  # its installation, where other environments are looked for
 CONFIG = ROOT / '00_Platform/07_System_Configuration/agents.json'
 REGISTRY = ROOT / '05_Management/02_Task_Registry'
 RUNS = REGISTRY / 'runs'
@@ -22,7 +24,7 @@ COURSE_RUNS = COURSE / 'runs'
 OWN = ('paper', 'app', 'course')  # value of run['flow'] for runs that do not belong to this platform's own scheduler
 USAGE = ROOT / '05_Management/03_Resource_Scheduling/usage.jsonl'
 LINES = ('R', 'S', 'E')
-DEFAULT_SETTINGS = {'claude': True, 'codex': True, 'switch': True, 'role_notes': {}, 'role_provider': {}, 'role_cross': {}, 'data_accounts': [], 'research_repo': '', 'github_sync': True, 'course_sync': True, 'software_sync': True, 'effort': ''}
+DEFAULT_SETTINGS = {'claude': True, 'codex': True, 'switch': True, 'role_notes': {}, 'role_provider': {}, 'role_cross': {}, 'data_accounts': [], 'research_repo': '', 'github_sync': True, 'course_sync': True, 'software_sync': True, 'effort': '', 'language': 'zh', 'research_python': ''}
 SEED_PROJECTS = {
     'R': [('01_Remote_Sensing_Comparison', '遥感影像对比'), ('02_Soil_Erosion', '土壤侵蚀'),
           ('03_Ecological_Assessment', '生态评估'), ('04_Mineral_Exploration', '矿产勘查')],

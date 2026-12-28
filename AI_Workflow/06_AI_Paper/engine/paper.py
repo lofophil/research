@@ -11,6 +11,15 @@ needs him in between waits alone while the others go on.
     python paper.py daily                 # once a day: website, repository, publishing results
     python paper.py takeover <run_id>     # bring a research run of the former platform here, after its present step
     python paper.py validate
+On another computer, without the window (see INSTALL.md in the public repository):
+    python paper.py setup [--language en] [--research-python PATH] [--project "Name"]
+    python paper.py show <run_id>         # what waits for a decision, and which files to read
+    python paper.py approve <run_id> H1 [--choose D1=A D2=B] [--note "..."]
+    python paper.py reject <run_id> H1 --note "..." [--restart plan]
+    python paper.py comment <run_id> --note "..." [--restart data]
+    python paper.py decide <run_id> <step> --note "..."
+    python paper.py retry <run_id> <step>
+    python paper.py skip-data <run_id> <item>
 """
 import sys, os, re, json, time, copy, shutil, threading, subprocess, argparse, msvcrt, hashlib, uuid
 from pathlib import Path
@@ -280,11 +289,18 @@ def outputs_text(s, step):
     return '\n'.join('  - ' + p for p in paths) or '  - （无文件）'
 
 
+ENGLISH = ('# Language\nThe person who decides (called Phil in these instructions) reads English. Write every file, report, summary, question, option and plan in English, also where the task '
+           'asks for Chinese; keep the required structure, numbering, file names, JSON field names and the values done, blocked, pass, revise, blocker, major and minor. Where a length is given in Chinese characters, '
+           'write about half as many English words. '
+           'Only a page that is asked for in Chinese next to an English one stays Chinese.')
+
+
 def header(s, role, cfg):
     fill = lambda t: t.replace('{run}', s['id']).replace('{processes}', str(cfg['limits']['processes']))
     return [f'# 你的角色\n你是「{role["name"]}」（{role["id"]} · {role["en"]}），AI Paper 科研论文工作流中的一名智能体。\n使命：{role["mission"]}',
             '职责：\n' + '\n'.join('- ' + d for d in role['duties']) + '\n禁止：\n' + '\n'.join('- ' + d for d in role['forbidden']),
             '# 规则\n' + '\n'.join('- ' + fill(r) for r in cfg['rules']),
+            *([ENGLISH] if settings().get('language') == 'en' else []),
             f'# 任务\n- 编号：{s["id"]}\n- 当前工作目录就是项目目录：{s["project"]}（{s["project_name"]}），所有路径相对此目录\n- Phil 的研究问题：\n{s["direction"]}\n- 最终成品：{cfg["product"]}'] \
         + base.references_text(s) + base.decisions_text(s)
 
@@ -326,7 +342,7 @@ def make_prompt(s, step, role, cfg, st):
         lines.append(verdict_text(path_of(REPORT, run) + f'verdicts/{step["id"]}.json', rework_of(steps, step), '先写上面的审查报告，再'))
     else:
         lines.append(f'# 完成方式\n产物全部完成后，把步骤报告写到 {path_of(REPORT, run)}steps/{step["id"]}.json（UTF-8 JSON）：\n'
-                     '{"status":"done 或 blocked","summary":"做了什么、结果如何","question":"仅 blocked 时：需要 Phil 决定的问题、选项和推荐，否则为空","open_issues":["遗留问题，没有就写空数组"]}\n'
+                     '{"status":"done 或 blocked","summary":"做了什么、结果如何","question":"仅 blocked 时：需要 Phil 决定的问题、选项和推荐，否则为空","open_issues":["遗留问题，没有就写空数组"],"no_change":"平时为空。只有意见明确要求本步骤不改，或要改的只是其他步骤的文件，因此本步骤产物与上一版完全相同时，才写原因"}\n'
                      '不得用占位内容冒充完成。最后一条回复只写一句话摘要。')
     return '\n\n'.join(lines)
 
@@ -355,6 +371,23 @@ def judge_prompt(s, step, wrong, cfg):
         tools(), verdict_text(path_of(REPORT, s['id']) + f'verdicts/{step["id"]}.json', rework_of(by_id(s, cfg), step))])
 
 
+def lacking(s, step):
+    """Files of this step that later steps need and that do not exist."""
+    return [p for o in step['outputs'] if not (ROOT / s['project'] / (p := path_of(o['path'], s['id']))).exists()]
+
+
+def as_is(s, step):
+    """Phil takes the result of this step as it is: its problems are noted and the next steps start."""
+    r = s['steps'][step['id']]
+    issues = [dict(severity=i.get('severity', 'major'), detail=str(i.get('detail', ''))[:500]) for i in (r.get('verdict') or {}).get('issues', [])] + [dict(severity='major', detail=str(p)[:500]) for p in r.get('problems') or []]
+    s['open_issues'] += [dict(i, step=step['id']) for i in issues]
+    for k in ('ask', 'job', 'hold', 'answer'):
+        r.pop(k, None)
+    s['feedback'].pop(step['id'], None)  # settled, so it is not raised again later
+    r['status'] = 'done'
+    return len(issues)
+
+
 def diagnosis_prompt(s, step, cfg, answer=None):
     steps, rec = by_id(s, cfg), s['steps'][step['id']]
     allowed = makers(steps, step['id'])
@@ -373,7 +406,8 @@ def diagnosis_prompt(s, step, cfg, answer=None):
                      '答复改变了更早的安排时，从最早需要修改的步骤重做；否则从当前步骤接着做。只有答复无法执行或自相矛盾时才写 needs_phil=true。')
     lines.append(f'# 完成方式\n只写诊断，不修改任何产物。写到 {path}（UTF-8 JSON）：\n'
                  f'{{"root_cause":"根因，两三句话","restart_step":"从哪一步重做，限 {"、".join(allowed)}；重做解决不了时为 null","fix_instructions":"给重做者的具体指令，写明哪些已完成的部分保留不动",'
-                 '"needs_phil":false,"phil_question":"需要 Phil 决定时：问题、选项 A/B/C 和推荐，让他不看其他文件也能选"}\n最后一条回复只写一句话结论。')
+                 '"needs_phil":false,"phil_question":"需要 Phil 决定时：问题、选项 A/B/C 和推荐，让他不看其他文件也能选"' + (',"accept_as_is":false' if answer else '') + '}\n'
+                 + ('accept_as_is：只有 Phil 明确表示本步骤按现状接受、不再修改时才写 true，程序随即把本步骤记为完成并执行后面的步骤，不会重做；否则写 false。\n' if answer else '') + '最后一条回复只写一句话结论。')
     return '\n\n'.join(x for x in lines if x)
 
 
@@ -731,7 +765,11 @@ class Engine:
                 problems += publisher.site_problems(s)
             before = {o['path']: o['sha256'] for o in (s['steps'][step['id']].get('previous') or {}).get('outputs') or []}
             if before and files and any(str(f['from']).startswith('Phil') for f in s['feedback'].get(step['id'], [])) and all(before.get(o['path']) == o['sha256'] for o in files):
-                problems.append('Phil 要求修改，但产物与上一版完全相同')
+                why = str((report or {}).get('no_change') or '').strip()
+                if why and not problems:  # nothing had to change here; the reason is shown to Phil
+                    report['open_issues'] = [*(x if isinstance(x := report.get('open_issues'), list) else []), f'按意见核对后没有改动：{why[:400]}']
+                elif not why:
+                    problems.append('Phil 要求修改，但产物与上一版完全相同。确实不需要改动时，在步骤报告的 no_change 写明原因；否则按意见修改')
             u = out.get('usage') or {}
             res = dict(provider=p, report=report, problems=problems, outputs=files, seconds=out.get('seconds'), model=u.get('model'), effort=u.get('effort'), summary=str((report or {}).get('summary') or out.get('text', ''))[:600])
         return self.check(s, step, res, token, stop) if not review and not res['problems'] and self.needs_check(s, step, res['provider']) else res
@@ -987,6 +1025,10 @@ class Engine:
             note = r.pop('answer', '')
             if ask:
                 return self.block(s, step, ask, 'question', d.get('root_cause'))
+            if d.get('accept_as_is') is True and step['kind'] in ('work', 'review') and not lacking(s, step):
+                n = as_is(s, step)
+                s['diagnosed'].pop(sid, None)
+                return event(s, f'R6 已读你的意见 → 「{step["title"]}」按现状接受（带着 {n} 项问题），继续后面的步骤', sid)
             target = target or (sid if step['kind'] == 'work' else makers(steps, sid)[-1])
             say(s, target, 'Phil（经 R6 转达）', f'Phil 的原话：{note}\n已完成且不受影响的部分保留。' + (f'\nR6 的安排：{d["fix_instructions"]}' if d.get('fix_instructions') else ''))
             s['diagnosed'].pop(sid, None)
@@ -1208,17 +1250,12 @@ def accept_issues(run_id, sid, note=''):
     note = base.decision_note(note)
     with edit_run(run_id) as s:
         step, r = blocked_step(s, sid)
-        missing = [path_of(o['path'], s['id']) for o in step['outputs'] if not (ROOT / s['project'] / path_of(o['path'], s['id'])).exists()]
-        if missing:
+        if missing := lacking(s, step):
             raise ValueError('这一步还缺少后面要用的文件，不能跳过：' + '、'.join(missing[:3]))
-        issues = [dict(severity=i.get('severity', 'major'), detail=str(i.get('detail', ''))[:500]) for i in (r.get('verdict') or {}).get('issues', [])] + [dict(severity='major', detail=str(p)[:500]) for p in r.get('problems') or []]
-        s['open_issues'] += [dict(i, step=sid) for i in issues]
         base.record_decision(s, step['title'], 'answer', note)
-        for k in ('ask', 'job', 'hold'):
-            r.pop(k, None)
-        r['status'] = 'done'
+        n = as_is(s, step)
         s.update(status='QUEUED', paused=False)
-        event(s, f'Phil 同意「{step["title"]}」带着 {len(issues)} 项问题继续', sid)
+        event(s, f'Phil 同意「{step["title"]}」带着 {n} 项问题继续', sid)
     return wake(run_id)
 
 
@@ -1505,6 +1542,67 @@ def takeover(run_id, wait=time.sleep):
             wait(15)
 
 
+def setup(language=None, research_python=None, project=None):
+    """First start on another computer: make the folders, note the settings, say in plain English what is missing."""
+    import importlib.util
+    change = {}
+    if language:
+        change['language'] = language
+    if research_python:
+        if not Path(research_python).is_file():
+            raise SystemExit(f'Not found: {research_python}')
+        change['research_python'] = str(Path(research_python).resolve())
+    if change:
+        common.save_settings(change)
+    pid = common.add_project('R', project) if project else None
+    for p in projects()['R']:
+        for d in PROJECT_DIRS:
+            (ROOT / p['id'] / d).mkdir(parents=True, exist_ok=True)
+    missing = [n for m, n in (('requests', 'requests'), ('markdown_it', 'markdown-it-py'), ('win32cred', 'pywin32'), ('fitz', 'PyMuPDF'), ('numpy', 'numpy'), ('scipy', 'scipy'), ('pandas', 'pandas'),
+                              ('matplotlib', 'matplotlib'), ('docx', 'python-docx'), ('rasterio', 'rasterio')) if not importlib.util.find_spec(m)]
+    print('OK   ' if not missing else 'MISS ', 'Python packages', '' if not missing else '- run: python -m pip install ' + ' '.join(missing))
+    box, ready = cli.toolbox(), []
+    for k, why in (('git', 'Claude Code needs Git Bash'), ('soffice', 'LibreOffice turns the paper into a PDF')):
+        print('OK   ' if box.get(k) else 'MISS ', k, '' if box.get(k) else '- ' + why)
+    for p in cli.PROVIDERS:
+        ok = cli.auth_status(p)[0]
+        ready += [p] if ok else []
+        print('OK   ' if ok else 'no   ', cli.LABEL[p], '- installed and signed in' if ok else '- not installed, or not signed in with a subscription')
+    if ready and len(ready) < 2:
+        common.save_settings({p: p in ready for p in cli.PROVIDERS})
+        print('      Only one AI platform: it also does the reviews, always in a new session.')
+    print('Research projects:', *(f'\n      {p["id"]}  {p["name"]}' for p in projects()['R']))
+    good = not missing and bool(ready) and bool(box.get('git')) and bool(box.get('soffice'))
+    print('Ready.' if good else 'Not ready yet: see the lines that begin with MISS, and sign in to at least one AI platform.')
+    return dict(ready=good, missing=missing, platforms=ready, project=pid)
+
+
+def show(run_id):
+    """What the window shows, in short: what is waiting for a person."""
+    s = load_run(run_id)
+    steps, base_ = by_id(s), ROOT / s['project']
+    print(run_id, s['status'], s.get('error') or '')
+    print('folder:', base_)
+    for x in steps.values():
+        r = s['steps'].get(x['id'], {})
+        if r.get('status') == 'waiting':
+            print(f'\n{x["id"]} waits for your decision.')
+            if x['id'] == 'H1':
+                print('Read:', path_of('00_Requirements/{run}/plan.md', run_id))
+                for d in open_decisions(s):
+                    print(f'  {d["id"]}: {d["question"]}', *(f'\n     {o["id"]}) {o["text"]}' + ('   (recommended)' if str(o['id']) == str(d.get('recommend')) else '') for o in d['options']))
+            else:
+                print('Read:', *('\n  ' + path_of(f, run_id) for f in ('09_Documents/{run}/manuscript/manuscript.pdf', '10_Quality_Control/{run}/results_review.md', '10_Quality_Control/{run}/reproduction.md',
+                                                                    '10_Quality_Control/{run}/paper_review.md', '10_Quality_Control/{run}/factcheck.md')))
+        elif r.get('status') == 'blocked':
+            print(f'\n{x["id"]} is blocked. Answer with: decide {run_id} {x["id"]} --note "..."\n  ' + str((r.get('ask') or {}).get('text') or r.get('summary') or ''))
+    need = {n['id']: n for n in [*((s.get('download') or {}).get('need') or []), *(n for r in s['steps'].values() for n in r.get('need') or [])]}
+    for n in need.values():
+        print(f'\nData needed: {n["name"]}: {n["why"]}\n  then: resume {run_id}     or go on without it: skip-data {run_id} {n["id"]}')
+        if n['id'] in downloader.accounts():
+            print(f'  store the key: python 00_Platform/06_Python_Workers/keys.py data:{n["id"]}')
+
+
 def main(argv=None):
     if sys.stdout is None:  # pythonw, started by the Windows task scheduler
         sys.stdout = open(os.devnull, 'w', encoding='utf-8')
@@ -1517,6 +1615,14 @@ def main(argv=None):
         sub.add_parser(c).add_argument('run_id')
     for c in ('kick', 'daily', 'validate'):
         sub.add_parser(c)
+    a = sub.add_parser('setup'); a.add_argument('--language', choices=('en', 'zh')); a.add_argument('--research-python'); a.add_argument('--project')
+    sub.add_parser('show').add_argument('run_id')
+    a = sub.add_parser('approve'); a.add_argument('run_id'); a.add_argument('gate', choices=('H1', 'H2')); a.add_argument('--choose', nargs='*', default=[]); a.add_argument('--note', default='')
+    a = sub.add_parser('reject'); a.add_argument('run_id'); a.add_argument('gate', choices=('H1', 'H2')); a.add_argument('--note', required=True); a.add_argument('--restart')
+    a = sub.add_parser('comment'); a.add_argument('run_id'); a.add_argument('--note', required=True); a.add_argument('--restart')
+    a = sub.add_parser('decide'); a.add_argument('run_id'); a.add_argument('step'); a.add_argument('--note', required=True)
+    a = sub.add_parser('retry'); a.add_argument('run_id'); a.add_argument('step')
+    a = sub.add_parser('skip-data'); a.add_argument('run_id'); a.add_argument('item')
     o = ap.parse_args(argv)
     if o.cmd == 'new':
         print(new_run(o.direction, o.project)['id'])
@@ -1529,6 +1635,28 @@ def main(argv=None):
             print(f'  {x["id"]:16} {r.get("status", ""):8} {r.get("provider") or "":7} {(r.get("summary") or "")[:80]}')
     elif o.cmd in ('pause', 'resume'):
         print(globals()[o.cmd](o.run_id)['status'])
+    elif o.cmd == 'setup':
+        return 0 if setup(o.language, o.research_python, o.project)['ready'] else 1
+    elif o.cmd == 'show':
+        show(o.run_id)
+    elif o.cmd in ('approve', 'reject', 'comment', 'decide', 'retry', 'skip-data'):
+        try:
+            if o.cmd == 'approve':
+                approve(o.run_id, o.gate, o.note, dict(x.split('=', 1) for x in o.choose if '=' in x))
+            elif o.cmd == 'reject':
+                reject(o.run_id, o.gate, o.note, o.restart)
+            elif o.cmd == 'comment':
+                comment(o.run_id, o.note, o.restart)
+            elif o.cmd == 'decide':
+                decide(o.run_id, o.step, o.note)
+            elif o.cmd == 'retry':
+                retry(o.run_id, o.step)
+            else:
+                skip_data(o.run_id, o.item)
+        except ValueError as e:
+            print(e)
+            return 1
+        print(o.run_id, load_run(o.run_id)['status'])
     elif o.cmd == 'validate':
         validate()
         print('paper.json OK')
@@ -1537,4 +1665,7 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        sys.exit(main())
+    except ValueError as e:  # a wrong run number or question: one line instead of a traceback
+        sys.exit(str(e))

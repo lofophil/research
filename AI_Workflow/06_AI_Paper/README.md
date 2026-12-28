@@ -92,6 +92,10 @@ flowchart LR
 | 查看任务 | `C:\ProgramData\miniconda3\python.exe -I -B 06_AI_Paper\engine\paper.py status <编号>` |
 | 重新编译窗口程序 | `powershell -ExecutionPolicy Bypass -File 06_AI_Paper\app\build.ps1` |
 
+没有窗口时也能完成全部操作（`setup`、`show`、`approve`、`reject`、`comment`、`decide`、`retry`、`skip-data`），见 `paper.py` 开头的说明。
+
+给别人用的英文资料：[GETTING_STARTED.md](GETTING_STARTED.md)（安装和使用）、[templates/](templates/README.md)（每一步的英文任务模板）。修改 `config/paper.json` 的步骤或产物路径后，要同步修改模板；测试会检查。
+
 ## 8. 已知限制
 
 - 调度、返工、额度、下载和发布用模拟任务测试过；还没有用真实模型从头到尾完成一篇论文。

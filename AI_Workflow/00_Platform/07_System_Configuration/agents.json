@@ -2357,10 +2357,20 @@
       }
     },
     "course": {
-      "note": "AI Course：整集视频直接发到 YouTube，竖屏短视频经 Socialync 发到其他平台，课程资料放在 repo 的 courses/，网页放在 OzAtlas 的 courses/",
+      "note": "AI Course：整集视频直接发到 YouTube，竖屏短视频经 Socialync 发到 YouTube Shorts 和其他平台，课程资料放在 repo 的 courses/，网页放在 OzAtlas 的 courses/",
       "repo": "lofophil/course",
+      "youtube_channel": "PL&RS",
+      "categories_note": "网站课程页的分类，就是课程所在的项目；新项目不写在这里时，用项目名和文件夹名",
+      "categories": {
+        "03_Education/01_Remote_Sensing_Courses": {"en": "Remote sensing", "zh": "遥感"},
+        "03_Education/02_Python_Courses": {"en": "Python", "zh": "Python"},
+        "03_Education/03_Deep_Learning_Courses": {"en": "Deep learning", "zh": "深度学习"},
+        "03_Education/04_Scientific_Research_Courses": {"en": "Research methods", "zh": "科研方法"},
+        "03_Education/05_AI": {"en": "AI workflows", "zh": "AI 工作流"}
+      },
       "channels": [
         "youtube",
+        "shorts",
         "tiktok",
         "instagram",
         "facebook",
@@ -2370,6 +2380,7 @@
       ],
       "channel_names": {
         "youtube": "YouTube（整集）",
+        "shorts": "YouTube Shorts（短视频）",
         "github": "GitHub course 库",
         "tiktok": "TikTok（短视频）",
         "instagram": "Instagram（短视频）",

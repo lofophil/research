@@ -1,0 +1,11 @@
+# AI Paper on Windows, Python 3.12 or newer
+requests
+markdown-it-py
+pywin32
+PyMuPDF
+numpy
+scipy
+pandas
+matplotlib
+python-docx
+rasterio

@@ -2,15 +2,17 @@
 
 Phil makes an OAuth client in his own Google Cloud project and signs in himself:
     python youtube.py bind      # opened by the button in the window; asks for the client, then opens the browser
-The client and the refresh token stay in the Windows Credential Manager. Only two permissions are asked for: upload videos, and
-read the account (to show which channel is connected). Nothing here can change or delete a video that exists."""
+The client and the refresh token stay in the Windows Credential Manager. Three permissions are asked for: upload videos, read the
+account (to show which channel is connected) and edit videos. The last one is used for one thing only: release() makes a video that
+Phil already approved public before its time. Nothing here deletes a video or changes its text."""
 import sys, os, re, json, time, base64, hashlib, secrets
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit, parse_qs
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import keys
 
-SCOPES = ('https://www.googleapis.com/auth/youtube.upload', 'https://www.googleapis.com/auth/youtube.readonly')
+EDIT = 'https://www.googleapis.com/auth/youtube.force-ssl'
+SCOPES = ('https://www.googleapis.com/auth/youtube.upload', 'https://www.googleapis.com/auth/youtube.readonly', EDIT)
 HOSTS = ('oauth2.googleapis.com', 'www.googleapis.com')
 API = 'https://www.googleapis.com/youtube/v3/'
 PART = 16 * 1024 * 1024  # YouTube takes parts in multiples of 256 KB
@@ -98,13 +100,13 @@ def check():
 
 
 def upload(data, title, text, tags, when, expected=None, note=lambda n: None):
-    """One video, private until `when` (UTC, …Z). Returns its id. A broken connection continues where YouTube says it stopped."""
+    """One video, private until `when` (UTC, …Z), or public at once without it. Returns its id. A broken connection continues where YouTube says it stopped."""
     a = account()
     access = token(a)
     if expected and whose(access)['id'] != expected:
         raise ValueError('绑定的 YouTube 频道与批准时不同，请重新确认')
     body = json.dumps(dict(snippet=dict(title=title, description=text, tags=tags or [], categoryId='27', defaultLanguage='en', defaultAudioLanguage='en'),
-                           status=dict(privacyStatus='private', publishAt=when, selfDeclaredMadeForKids=False, containsSyntheticMedia=True, embeddable=True)), ensure_ascii=False).encode()
+                           status=dict(**(dict(privacyStatus='private', publishAt=when) if when else dict(privacyStatus='public')), selfDeclaredMadeForKids=False, containsSyntheticMedia=True, embeddable=True)), ensure_ascii=False).encode()
     status, head, raw = send('POST', 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status', {
         'Authorization': 'Bearer ' + access, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Length': str(len(data)), 'X-Upload-Content-Type': 'video/mp4'}, body)
     if status != 200 or not head.get('location'):
@@ -142,6 +144,31 @@ def look(ids):
         for v in ask('videos', access, part='status,statistics', id=','.join(ids[i:i + 50])).get('items') or []:
             out[v['id']] = dict(privacy=v['status'].get('privacyStatus'), state=v['status'].get('uploadStatus'), why=v['status'].get('rejectionReason') or v['status'].get('failureReason'), views=int((v.get('statistics') or {}).get('viewCount') or 0))
     return out
+
+
+def may_edit():
+    """Sign-ins made before this permission was asked for cannot make a waiting video public."""
+    return EDIT in (account().get('scopes') or [])
+
+
+def release(video, expected=None):
+    """Make a private, waiting video public now. Its other settings stay as they are."""
+    access = token(account())
+    if expected and whose(access)['id'] != expected:
+        raise ValueError('绑定的 YouTube 频道与批准时不同，请重新确认')
+    found = next((v for v in ask('videos', access, part='status', id=video).get('items') or [] if v['id'] == video), None)
+    if not found:
+        raise ValueError('在 YouTube 上找不到这个视频')
+    now = found['status']
+    if now.get('privacyStatus') == 'public':
+        return
+    keep = {k: now[k] for k in ('embeddable', 'license', 'publicStatsViewable', 'selfDeclaredMadeForKids', 'containsSyntheticMedia') if k in now}
+    status, _, raw = send('PUT', API + 'videos?part=status', {'Authorization': 'Bearer ' + access, 'Content-Type': 'application/json; charset=UTF-8'},
+                          json.dumps(dict(id=video, status=dict(keep, privacyStatus='public'))).encode())
+    if status != 200:
+        raise ValueError(problem(status, raw))
+    if json.loads(raw)['status'].get('privacyStatus') != 'public':
+        raise ValueError('YouTube 没有把视频改为公开，请到 YouTube Studio 查看')
 
 
 # ---------------------------------------------------------------- Phil signs in
@@ -183,10 +210,10 @@ def sign_in(client, secret, browse, seconds=300):
         raise ValueError(problem(status, raw))
     t = json.loads(raw)
     if not set(SCOPES) <= set(str(t.get('scope') or '').split()):
-        raise ValueError('授权页面上的两项权限都要勾选，请重新绑定')
+        raise ValueError('授权页面上的三项权限都要勾选，请重新绑定')
     if not t.get('refresh_token'):
         raise ValueError('Google 没有给出长期授权，请重新绑定')
-    return dict(id=client, secret=secret, refresh=t['refresh_token'], channel=whose(t['access_token']))
+    return dict(id=client, secret=secret, refresh=t['refresh_token'], scopes=str(t['scope']).split(), channel=whose(t['access_token']))
 
 
 def bind():
@@ -197,16 +224,21 @@ def bind():
     keys.front(root)
     name, hint = 'AI Course · 绑定 YouTube', '\n\n只保存到当前 Windows 用户的凭据管理器。取消则不做改变。'
     try:
-        client = simpledialog.askstring(name, '第 1 步，共 3 步\n粘贴 Google Cloud 的 OAuth 客户端 ID\n（以 .apps.googleusercontent.com 结尾，类型为“桌面应用”）' + hint, parent=root)
+        try:
+            old = account()
+        except ValueError:
+            old = None
+        again = old and messagebox.askyesno(name, '沿用已保存的 OAuth 客户端，只重新登录并授权？\n\n选“否”则重新粘贴客户端 ID 和密钥。', parent=root)
+        client = old['id'] if again else simpledialog.askstring(name, '第 1 步，共 3 步\n粘贴 Google Cloud 的 OAuth 客户端 ID\n（以 .apps.googleusercontent.com 结尾，类型为“桌面应用”）' + hint, parent=root)
         if not client:
             return
         client = client.strip()
         if not CLIENT.fullmatch(client):
             raise ValueError('客户端 ID 的格式不对，应以 .apps.googleusercontent.com 结尾')
-        secret = simpledialog.askstring(name, '第 2 步，共 3 步\n粘贴 OAuth 客户端密钥' + hint, show='*', parent=root)
+        secret = old['secret'] if again else simpledialog.askstring(name, '第 2 步，共 3 步\n粘贴 OAuth 客户端密钥' + hint, show='*', parent=root)
         if not secret:
             return
-        messagebox.showinfo(name, '第 3 步，共 3 步\n点“确定”后浏览器会打开 Google 登录页。\n\n请选择拥有 YouTube 频道的账号，勾选两项权限并同意。如果提示“应用未经验证”，因为这是你自己的应用，可以点“高级”继续。', parent=root)
+        messagebox.showinfo(name, '第 3 步，共 3 步\n点“确定”后浏览器会打开 Google 登录页。\n\n请选择拥有 YouTube 频道的账号，勾选全部三项权限并同意。如果提示“应用未经验证”，因为这是你自己的应用，可以点“高级”继续。', parent=root)
         a = sign_in(client, secret.strip(), webbrowser.open)
         keys.store('youtube', json.dumps(a))
         messagebox.showinfo(name, f'已绑定频道：{a["channel"]["title"]}\n\n请回到 AI Course 点「检查连接」。', parent=root)

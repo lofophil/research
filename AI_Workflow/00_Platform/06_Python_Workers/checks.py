@@ -1,9 +1,9 @@
 """Deterministic artifact checks. They prove a file is real and well formed, not that it is good."""
 import json, re, csv, zipfile, struct, subprocess
 from pathlib import Path
-from common import ROOT, safe, sha, path_of
+from common import ROOT, CONDA, safe, sha, path_of
 
-MEDIA_BIN = Path(r'C:\ProgramData\miniconda3\envs\podcast-video\Library\bin')
+MEDIA_BIN = CONDA / 'envs/podcast-video/Library/bin'
 TEXT_KINDS = {'md', 'text', 'bib', 'csv', 'json'}
 
 
