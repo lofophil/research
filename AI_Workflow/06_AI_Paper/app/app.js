@@ -157,7 +157,7 @@ function runPage() {
   b.push('<button data-act="openProject">打开项目目录</button>');
   const need = steps.filter(x => x.status === 'blocked').map(decideCard).join('') + ((s.need || []).length ? needCard(s) : '') + (s.download ? downloadCard(s.download) : '');
   return `<div class="card"><div class="row spread"><div style="flex:1;min-width:300px"><span class="st ${s.status}">${statusText(s)}</span>${s.version > 1 ? ` <span class="tag">第 ${s.version} 版${s.revising ? '（修订中，已发布的版本仍在线）' : ''}</span>` : ''}
-    <h1 style="margin-top:8px">${esc(s.direction.slice(0, 160))}</h1><p class="small muted">${esc(s.id)} · ${esc(s.project_name)} · AI 调用 ${s.usage.calls} 次（上限 ${s.cap}）</p></div><div class="row">${b.join('')}</div></div>
+    <h1 style="margin-top:8px">${esc(s.direction.slice(0, 160))}</h1><p class="small muted">${esc(s.id)} · ${esc(s.project_name)} · AI 调用 ${s.usage.calls} 次（${s.cap >= 1e6 ? "不限次数" : "上限 " + s.cap}）</p></div><div class="row">${b.join('')}</div></div>
     ${s.status === 'PAUSED' && s.error && !need ? `<p class="small" style="color:var(--warn)">${esc(s.error)}</p>` : ''}
     <p class="small"><b>参考资料</b> ${(s.references || []).map(r => esc(r.name)).join('、') || '<span class="muted">未添加</span>'} ${final ? '' : '<a data-act="addRefs">添加</a>'}</p></div>
     ${need}${s.status === 'WAITING_H1' || steps.some(x => x.id === 'H1' && x.status === 'waiting') ? planCard(s) : ''}${s.status === 'WAITING_H2' ? paperCard(s) : ''}${s.status === 'ACCEPTED' ? acceptedCard(s) : ''}
@@ -315,7 +315,7 @@ function settingsPage() {
     <label><input type="checkbox" id="set-switch" style="width:auto" ${s.switch ? 'checked' : ''}> 一个平台额度用尽时自动换另一个（“不交叉验证”的角色会等待所选平台恢复）</label>
     <label>推理强度（越高越慢，也越快用完额度）</label><select id="set-effort">${EFFORTS.map(([v, t]) => `<option value="${v}" ${(s.effort || '') === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
     <div class="row end" style="margin-top:8px"><button class="primary" data-act="saveSettings">保存</button></div>
-    <h3 style="margin-top:12px">运行限制</h3><div class="kv"><span class="k">论文任务</span><span>同时 ${L.runs} 个，其余排队</span><span class="k">AI</span><span>同时最多 ${L.agents} 个</span><span class="k">GPU</span><span>同时 ${L.gpu_slots} 个实验</span><span class="k">审查修改</span><span>最多 ${L.rounds} 轮</span><span class="k">每篇论文</span><span>最多 ${L.calls_per_run} 次 AI 调用</span></div>
+    <h3 style="margin-top:12px">运行限制</h3><div class="kv"><span class="k">论文任务</span><span>同时 ${L.runs} 个，其余排队</span><span class="k">AI</span><span>同时最多 ${L.agents} 个</span><span class="k">GPU</span><span>同时 ${L.gpu_slots} 个实验</span><span class="k">审查修改</span><span>最多 ${L.rounds} 轮</span><span class="k">每篇论文</span><span>${L.calls_per_run >= 1e6 ? "不限 AI 调用次数，只受订阅额度限制" : "最多 " + L.calls_per_run + " 次 AI 调用"}</span></div>
     <p class="small muted">这些设置与 AI Workflow 工作台共用；限制在 config/paper.json 中调整。</p></div>
     <div class="card"><h3>发布账号</h3><p class="small muted">密钥只保存在本机 Windows 凭据管理器，AI 看不到。</p>
       <div class="row"><span>网站 OzAtlas ${D.keys.github ? '✅ 已绑定' : '⚪ 未绑定'}</span><button data-act="bindKey" data-service="github">${D.keys.github ? '更换' : '绑定'}令牌</button></div>

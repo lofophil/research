@@ -24,7 +24,7 @@
   "rounds": 2,
   "diagnoses": 1,
   "timeout": 3600,
-  "calls_per_run": 100,
+  "calls_per_run": 1000000,
   "parts": 4,
   "processes": 48,
   "reproduce_minutes": 240

@@ -2275,16 +2275,16 @@
     }
   },
   "budget": {
-    "note": "订阅没有公开的精确额度，以下为调用次数规划值，可按实际体验调整。每次调用都记录到 05_Management/03_Resource_Scheduling/usage.jsonl 并同步到 Paperclip。",
+    "note": "按 Phil 的决定（2026-12-29）不限制调用次数，只受订阅额度限制；1000000 表示不限。每次调用都记录到 05_Management/03_Resource_Scheduling/usage.jsonl 并同步到 Paperclip。",
     "window_hours": 5,
     "providers": {
       "claude": {
-        "calls_per_window": 40,
-        "calls_per_day": 150
+        "calls_per_window": 1000000,
+        "calls_per_day": 1000000
       },
       "codex": {
-        "calls_per_window": 40,
-        "calls_per_day": 150
+        "calls_per_window": 1000000,
+        "calls_per_day": 1000000
       }
     },
     "per_run_calls": {
