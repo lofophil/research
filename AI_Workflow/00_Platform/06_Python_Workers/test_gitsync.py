@@ -264,6 +264,17 @@ class GitSyncTest(unittest.TestCase):
             self.assertEqual(c['category_name'], common.registry()['publishing']['course']['categories'].get(project, {}).get('zh') or next(p['name'] for p in common.projects()['E'] if p['id'] == project))
             self.assertEqual(gitsync.category(dict(project='03_Education/05_AI')), ('ai', dict(en='AI workflows', zh='AI 工作流')))
             self.assertEqual(gitsync.category(dict(project='03_Education/06_New_Topic'))[0::1], ('new-topic', dict(en='New Topic', zh='06_New_Topic')))
+            ask, known = gitsync.projects, common.registry()['publishing']['course']['categories']
+            gitsync.projects = lambda: dict(E=[dict(id='03_Education/05_AI', name='a'), dict(id='03_Education/09_AI', name='b'), dict(id=project, name='c')])
+            try:
+                self.assertEqual((gitsync.category(dict(project='03_Education/05_AI'))[0], gitsync.category(dict(project='03_Education/09_AI'))[0]), ('ai', '09-ai'))  # two projects never share a category
+            finally:
+                gitsync.projects = ask
+            with common.edit_run(rid) as s:  # a project without a name in the settings gets the one that the AI wrote
+                s['project'] = '03_Education/11_Maps'
+                s['publish']['channels']['website']['card'].update(category_en='Map making', category_zh='地图制作')
+            gitsync.push_courses()
+            self.assertEqual([read(p)[0]['category_name'] for p in ('courses/index.html', 'zh/courses/index.html')], ['Map making', '地图制作'])
         finally:
             publisher.TRANSPORT, publisher.youtube.channel = old, channel
 
@@ -301,6 +312,7 @@ class GitSyncTest(unittest.TestCase):
             (home / rel).write_text('x', encoding='utf-8')
         files = gitsync.build_repo()
         (home / 'runs/x.json').unlink()
+        (home / 'LICENSE').unlink()  # the other tests share this folder
         for rel in ('GETTING_STARTED.md', 'requirements.txt', 'templates/README.md', 'app/AI_Paper.ico'):
             self.assertIn('AI_Workflow/06_AI_Paper/' + rel, files)
         self.assertFalse([p for p in files if p.endswith('.exe') or '/runs/' in p])
@@ -311,6 +323,16 @@ class GitSyncTest(unittest.TestCase):
         self.assertIn('LICENSE', files)
 
     @unittest.skipUnless((common.ROOT / '08_AI_Course/config/course.json').is_file(), 'this copy holds AI Paper only')
+    def test_the_daily_update_asks_whether_the_videos_went_out(self):
+        rid = self.published('E')
+        asked, old = [], (publisher.due, publisher.refresh, publisher.find_shorts)
+        publisher.due, publisher.refresh, publisher.find_shorts = lambda s: ['shorts'], lambda r, every=50: asked.append(r) or dict(shorts='ONLINE'), lambda r: 0
+        try:
+            gitsync.sync_course(wait=0)
+        finally:
+            publisher.due, publisher.refresh, publisher.find_shorts = old
+        self.assertEqual(asked, [rid])
+
     def test_course_repository(self):
         home = common.ROOT / '08_AI_Course'
         for rel, text in (('README.md', '# AI Course'), ('engine/course.py', 'print(1)'), ('skills/README.md', '来源'), ('skills/other.md', 'PRIVATE'), ('studio/model.py', 'PRIVATE'), ('runs/x.json', 'PRIVATE'), ('config/studio.json', '{}')):

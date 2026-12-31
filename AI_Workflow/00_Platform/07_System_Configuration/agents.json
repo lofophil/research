@@ -2366,7 +2366,9 @@
         "03_Education/02_Python_Courses": {"en": "Python", "zh": "Python"},
         "03_Education/03_Deep_Learning_Courses": {"en": "Deep learning", "zh": "深度学习"},
         "03_Education/04_Scientific_Research_Courses": {"en": "Research methods", "zh": "科研方法"},
-        "03_Education/05_AI": {"en": "AI workflows", "zh": "AI 工作流"}
+        "03_Education/05_AI": {"en": "AI workflows", "zh": "AI 工作流"},
+        "03_Education/06_AI_paper_course": {"en": "AI research papers", "zh": "AI 科研论文"},
+        "03_Education/07_AI": {"en": "AI software", "zh": "AI 软件"}
       },
       "channels": [
         "youtube",

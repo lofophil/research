@@ -80,6 +80,10 @@ def adopted(s):
     return next((slug for slug, a in (registry()['publishing']['app'].get('adopt') or {}).items() if source and a['source'] == source), None)
 
 
+class DayFull(ValueError):
+    """Socialync takes no more posts for that day."""
+
+
 class Unknown(ValueError):
     """The request may have reached the platform. Never resend automatically."""
 
@@ -138,6 +142,8 @@ def call(service, method, url, body=None, data=None, content=None, idem=None, mi
         detail = (err.get('message') or err.get('code')) if isinstance(err, dict) else obj.get('message') if isinstance(obj, dict) else ''
         if status == 403 and 'personal access token' in str(detail):
             raise ValueError(f'令牌没有写入 {"/".join(u.path.split("/repos/", 1)[-1].split("/")[:2])} 的权限。请在 GitHub → Settings → Developer settings → Fine-grained tokens 中打开现在绑定的令牌，在 Repository access 中加入这个库，Contents 选 Read and write')
+        if status == 429 and service == 'social' and ('daily' in str(err).lower() and 'cap' in str(err).lower()):
+            raise DayFull('Socialync 当天的 10 条名额已用完，请改到另一天')
         raise (Unknown if status in (500, 502, 504) and method != 'GET' else ValueError)(f'平台返回 HTTP {status}：{str(detail or "")[:200]}')
     return obj
 
@@ -212,6 +218,10 @@ def _card(man, line):
         need(1 <= len(v) <= size, f'manifest.json 的 {k} 需为 1–{size} 字符')
         need(not k.endswith('_en') or not re.search(r'[\u4e00-\u9fff]', v), f'manifest.json 的 {k} 必须是英文')
     need(not SECRET.search(' '.join(card.values())), 'manifest.json 疑似包含密钥')
+    if line == 'E' and (man.get('category_en') or man.get('category_zh')):  # the name of its category, for a project that has none yet
+        for k, size in (('category_en', 40), ('category_zh', 16)):
+            v = card[k] = re.sub(r'\s+', ' ', str(man.get(k) or '')).strip()
+            need(1 <= len(v) <= size and not (k.endswith('_en') and re.search(r'[\u4e00-\u9fff]', v)) and not SECRET.search(v), f'manifest.json 的 {k} 需为 1–{size} 字符' + ('的英文' if k.endswith('_en') else ''))
     if line == 'S':
         card['version'] = str(man.get('version') or '')
         need(re.fullmatch(r'\d+(\.\d+){1,3}', card['version']), 'manifest.json 的 version 需为软件版本号，如 1.0.0')
@@ -425,41 +435,93 @@ def social_base():
     return registry()['publishing']['socialync']
 
 
-def send_social(s, ch, c, save):
-    b = social_base()
-    plan = s['publish']
-    accounts = {x['platform']: x for x in call('social', 'GET', f'{b}/connections?profileId={plan["profile"]}')['data']}
-    acc = accounts.get(PLATFORM[ch])
-    need(acc and acc['status'] == 'connected', f'{c["name"]} 账号未连接或需要重新授权')
-    expected = (plan.get('accounts') or {}).get('youtube' if ch == 'shorts' else ch)
-    need(not expected or expected == acc.get('profileId'), f'{c["name"]} 绑定的账号与批准时不同，请重新确认')
-    for p in c['posts']:
-        if p.get('post'):
-            continue
-        idem = f'{s["id"]}.{ch}.{re.sub("[^A-Za-z0-9_-]", "-", p["key"])}' + (f'.v{len(s["revisions"]) + 1}' if s.get('revisions') else '')
-        body = dict(platforms=[PLATFORM[ch]], caption=p['text'], profileId=plan['profile'], scheduledAt=p['when'])
-        if PLATFORM[ch] == 'youtube':
-            body['title'] = p['title']
-        if ch == 'tiktok':
-            body['tiktokPrivacyLevel'] = plan['tiktok_privacy']
-        if c.get('now'):
-            p['when'] = body['scheduledAt'] = soon()
-        need(datetime.fromisoformat(p['when'].replace('Z', '+00:00')) > datetime.now(timezone.utc) + timedelta(minutes=3),
-             f'{p["key"]} 的发布时间已过，请在运行详情重新设置时间')
-        media = plan.setdefault('uploads', {}).get(p['sha256'])
-        if not media or datetime.fromisoformat(media['time']) < datetime.now().astimezone() - timedelta(hours=10):
-            data = frozen(s, p)
-            up = call('social', 'POST', b + '/media', dict(files=[dict(fileName=p['file'].split('/')[-1], contentType='video/mp4', sizeBytes=len(data))]))
-            f = up['files'][0]
-            call('upload', 'PUT', f['uploadUrl'], data=data, content=f.get('contentType', 'video/mp4'))
-            media = dict(id=call('social', 'POST', f'{b}/media/{up["id"]}/finalize', {})['mediaId'], time=now())
-            plan['uploads'][p['sha256']] = media
-            save()
-        body['mediaId'] = media['id']
-        r = call('social', 'POST', b + '/posts', body, idem=idem)
-        p.update(post=r['id'], status=r.get('status'), **(dict(now=True) if c.get('now') else {}))
+def next_day(when, clock):
+    """The day limit of Socialync is full: the same time one day later, once that day has begun for it (its days change at 0:00 UTC)."""
+    day = datetime.fromisoformat(when.replace('Z', '+00:00')).date() + timedelta(days=1)
+    return f'{day}T{clock}'
+
+
+def social_media(s, p, save):
+    """The id of the video at Socialync. Its uploads are used again for ten hours."""
+    b, plan = social_base(), s['publish']
+    media = plan.setdefault('uploads', {}).get(p['sha256'])
+    if not media or datetime.fromisoformat(media['time']) < datetime.now().astimezone() - timedelta(hours=10):
+        data = frozen(s, p)
+        up = call('social', 'POST', b + '/media', dict(files=[dict(fileName=p['file'].split('/')[-1], contentType='video/mp4', sizeBytes=len(data))]))
+        f = up['files'][0]
+        call('upload', 'PUT', f['uploadUrl'], data=data, content=f.get('contentType', 'video/mp4'))
+        media = dict(id=call('social', 'POST', f'{b}/media/{up["id"]}/finalize', {})['mediaId'], time=now())
+        plan['uploads'][p['sha256']] = media
         save()
-    c['state'] = 'SCHEDULED'
+    return media['id']
+
+
+def own_texts(group, save):
+    """One post holds one text. Every platform gets the text that Phil approved for it, before the post goes out."""
+    due_ = {PLATFORM[ch]: p for ch, p in group.items() if p.get('text_due')}
+    if due_ and next(iter(due_.values()))['when'] > soon(0):
+        r = call('social', 'PATCH', f'{social_base()}/posts/{next(iter(due_.values()))["post"]}', dict(platformCaptions={k: p['text'] for k, p in due_.items()}))
+        refused = [x for x in (r.get('failed') or []) + (r.get('skipped') or []) if x.get('platform') in (None, *due_)]  # platforms that keep their text are listed as skipped
+        need(not refused, 'Socialync 没有接受各平台自己的文案，请重试')
+    for p in due_.values():
+        p.pop('text_due')
+    if due_:
+        save()
+
+
+def send_social(s, chs, save):
+    """The short videos of all these channels. Socialync takes ten posts per profile and day, and a post to several platforms counts
+    once, so the same video at the same time is one post. What does not fit in a day moves to the next. Returns {channel: problem}."""
+    b, plan, bad, groups = social_base(), s['publish'], {}, {}
+    accounts = {x['platform']: x for x in call('social', 'GET', f'{b}/connections?profileId={plan["profile"]}')['data']}
+    for ch in chs:
+        c, acc = plan['channels'][ch], accounts.get(PLATFORM[ch])
+        expected = (plan.get('accounts') or {}).get('youtube' if ch == 'shorts' else ch)
+        if not acc or acc['status'] != 'connected':
+            bad[ch] = f'{c["name"]} 账号未连接或需要重新授权'
+        elif expected and expected != acc.get('profileId'):
+            bad[ch] = f'{c["name"]} 绑定的账号与批准时不同，请重新确认'
+        else:
+            for p in c['posts']:
+                if p.get('post') and not p.get('text_due'):
+                    continue
+                g = groups.setdefault((p.get('post') or '', p['key'], p['sha256'], bool(c.get('now')), '' if c.get('now') else p['when']), {})
+                g[ch] = p
+    full = None  # the last day that Socialync refused
+    for (sent, key, _, at_once, _), group in groups.items():
+        try:
+            if not sent:
+                first = next(iter(group.values()))
+                when = soon() if at_once else first['when']
+                clock = '00:10:00Z' if at_once else when[11:]  # at once = as soon as the next day of Socialync begins
+                need(datetime.fromisoformat(when.replace('Z', '+00:00')) > datetime.now(timezone.utc) + timedelta(minutes=3), f'{key} 的发布时间已过，请在运行详情重新设置时间')
+                body = dict(platforms=[PLATFORM[ch] for ch in group], caption=min((p['text'] for p in group.values()), key=len), profileId=plan['profile'], mediaId=social_media(s, first, save))
+                for ch, p in group.items():
+                    if PLATFORM[ch] == 'youtube':
+                        body['title'] = p['title']
+                    if ch == 'tiktok':
+                        body['tiktokPrivacyLevel'] = plan['tiktok_privacy']
+                idem = f'{s["id"]}.{".".join(group)}.{re.sub("[^A-Za-z0-9_-]", "-", key)}' + (f'.v{len(s["revisions"]) + 1}' if s.get('revisions') else '')
+                for _ in range(30):
+                    while full and when[:10] <= full:
+                        when = next_day(when, clock)
+                    try:
+                        r = call('social', 'POST', b + '/posts', dict(body, scheduledAt=when), idem=idem)
+                        break
+                    except DayFull:
+                        full = when[:10]
+                else:
+                    raise ValueError('Socialync 之后 30 天的每日名额都已用完')
+                for ch, p in group.items():
+                    p.update(post=r['id'], status=r.get('status'), when=when, **(dict(now=True) if at_once and not full else {}), **(dict(text_due=True) if p['text'] != body['caption'] else {}))
+                save()
+            own_texts(group, save)
+        except Unknown as e:
+            bad.update({ch: e for ch in group})
+            break
+        except Exception as e:
+            bad.update({ch: f'{key}：{str(e) or type(e).__name__}' for ch, p in group.items() if ch not in bad and (p.get('text_due') or not p.get('post'))})
+    return bad
 
 
 def send_youtube(s, ch, c, save):
@@ -628,6 +690,13 @@ def publish_run(run_id):
             with edit_run(run_id) as live:
                 live['publish'] = s['publish']
 
+        def record(*done):
+            with edit_run(run_id) as live:
+                live['publish'] = s['publish']
+                for c in done:
+                    live.setdefault('history', []).append(dict(time=now(), step='H2', text=f'发布 {c["name"]}：{c["state"]}' + (f'（{c["error"]}）' if c.get('error') else '')))
+
+        late = {}  # the channels that go through Socialync, sent together at the end
         for ch in [c for c in order(s) if c in s['publish']['channels']]:
             c = s['publish']['channels'][ch]
             if c['state'] == 'SENDING':
@@ -636,21 +705,33 @@ def publish_run(run_id):
                 continue
             c.update(state='SENDING', started=now(), error=None)
             save()
+            if ch in SOCIAL and not direct(s, ch) and not (dry() and TRANSPORT is _transport):
+                late[ch] = c
+                continue
             try:
                 if dry() and TRANSPORT is _transport:
                     for f in c['files'] + c['posts']:
                         frozen(s, f)
                     c['state'] = 'DRYRUN'
                 else:
-                    (send_youtube if direct(s, ch) else send_social if ch in SOCIAL else send_release if ch == 'release' else send_files)(s, ch, c, save)
+                    (send_youtube if direct(s, ch) else send_release if ch == 'release' else send_files)(s, ch, c, save)
                 c['finished'] = now()
             except Unknown as e:
                 c.update(state='UNKNOWN', error=str(e)[:400])
             except Exception as e:
                 c.update(state='FAILED', error=(str(e) or type(e).__name__)[:400])
-            with edit_run(run_id) as live:
-                live['publish'] = s['publish']
-                live.setdefault('history', []).append(dict(time=now(), step='H2', text=f'发布 {c["name"]}：{c["state"]}' + (f'（{c["error"]}）' if c.get('error') else '')))
+            record(c)
+        if late:
+            try:
+                bad = send_social(s, list(late), save)
+            except Exception as e:
+                bad = dict.fromkeys(late, e if isinstance(e, Unknown) else str(e) or type(e).__name__)
+            for ch, c in late.items():
+                e = bad.get(ch)
+                c.update(state='UNKNOWN' if isinstance(e, Unknown) else 'FAILED' if e or not all(p.get('post') for p in c['posts']) else 'SCHEDULED',
+                         error=str(e)[:400] if e else None if all(p.get('post') for p in c['posts']) else '前一条视频没有结果，其余的还没有发送')
+                c['finished'] = now()
+            record(*late.values())
         return {ch: c['state'] for ch, c in s['publish']['channels'].items()}
 
 
@@ -707,7 +788,7 @@ def publish_now(run_id):
     is already on a platform only gets another time. Short videos follow their episode: if that fails, they keep their time."""
     with file_lock(RUNS / f'{run_id}.publish', timeout=5):
         s, todo = load_run(run_id), check_now(run_id)
-        plan, stuck, opened = s['publish'], set(), False
+        plan, stuck, opened, moved = s['publish'], set(), False, {}
 
         def save(text=None):
             with edit_run(run_id) as live:
@@ -729,10 +810,12 @@ def publish_now(run_id):
                         opened = True
                     else:
                         need(p['key'] not in stuck, '整集视频还没有公开，短视频保留原来的时间')
-                        when = soon()
-                        r = call('social', 'PATCH', f'{social_base()}/posts/{p["post"]}', dict(scheduledAt=when))
-                        need(not r.get('failed') and not r.get('skipped'), 'Socialync 没有修改这条视频的时间')
-                        p.update(when=when, now=True)
+                        if p['post'] not in moved:  # one post for several platforms moves once
+                            when = soon()
+                            r = call('social', 'PATCH', f'{social_base()}/posts/{p["post"]}', dict(scheduledAt=when))
+                            need(not r.get('failed') and not r.get('skipped'), 'Socialync 没有修改这条视频的时间')
+                            moved[p['post']] = when
+                        p.update(when=moved[p['post']], now=True)
                     n += 1
                 except Exception as e:
                     bad.append(f'{p["key"]}：{(str(e) or type(e).__name__)[:200]}')
@@ -808,13 +891,15 @@ def due(s):
         or ch == 'website' and c['state'] == 'SUBMITTED' and s['publish']['approved'] > (datetime.now().astimezone() - timedelta(days=3)).isoformat())]
 
 
-def look_social(c, only=None):
+def look_social(ch, c, only=None):
     """Ask Socialync about the posts of one channel. 'seen' = it has confirmed that the post is public."""
-    bad = []
+    bad, mine = [], PLATFORM[ch]
     for p in c['posts']:
         if not p.get('post') or p.get('seen') or only and p['when'] > only:
             continue
         r = call('social', 'GET', f'{social_base()}/posts/{p["post"]}')
+        if r.get('posts'):  # one post for several platforms: only the entry of this one counts
+            r = next((x for x in r['posts'] if x.get('platform') == mine), dict(status='failed', error='Socialync 的记录里没有这个平台'))
         word = str(r.get('overallStatus') or r.get('status') or '')
         if word in SENT:
             p.update(status='已发布', seen=True)
@@ -880,7 +965,7 @@ def refresh(run_id, every=50):
                 if direct(s, ch):
                     look_youtube(c)
                 elif ch in SOCIAL:
-                    look_social(c, soon(0))
+                    look_social(ch, c, soon(0))
                 elif TRANSPORT('GET', c['url'], None, None, {'User-Agent': 'AI-Workflow/4'})[0] == 200:
                     c['state'] = 'ONLINE'
             except Exception:  # no answer now; asked again in a minute
@@ -915,7 +1000,7 @@ def sync_metrics(papers=False):
                 if direct(s, ch):
                     row['youtube_views'] = sum(v['views'] for v in look_youtube(c).values())
                 elif ch in SOCIAL:
-                    look_social(c)
+                    look_social(ch, c)
                 elif ch == 'release':
                     r = call('github', 'GET', gh(f'{c["repo"]}/releases/{c["release"]}'))
                     row['downloads'] = sum(a['download_count'] for a in r.get('assets', []) if a['name'].endswith(('.zip', '.exe') if own == 'app' else '.zip'))

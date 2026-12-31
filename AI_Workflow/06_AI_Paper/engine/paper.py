@@ -1451,7 +1451,7 @@ def daily():
         out['metrics'] = publisher.sync_metrics(papers=True)
     except Exception as e:
         out['metrics'] = str(e)[:200]
-    out['software'] = gitsync.kick('app')  # AI App's own update, in its own process; this Windows task only starts it when no window is open
+    out['others'] = gitsync.kick('app', 'course')  # the updates of AI App and AI Course, each in its own process; this Windows task only starts them when no window has done it
     out['sync'] = gitsync.run() if gitsync.ready() and gitsync.due() else 'not due'
     return out
 

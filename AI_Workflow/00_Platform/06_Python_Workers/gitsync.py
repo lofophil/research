@@ -440,12 +440,17 @@ def products(line):
 
 
 def category(s):
-    """The category of a course on the website is the project it was made in: (id, names)."""
+    """The category of a course on the website is the project it was made in: (id, names). The names are the ones set in agents.json,
+    or those that the AI wrote for the first published course of the project, or the name of the project."""
     known = registry()['publishing']['course'].get('categories') or {}
-    folder = s['project'].split('/')[-1]
-    name = next((p['name'] for p in projects()['E'] if p['id'] == s['project']), folder)
-    plain = re.sub(r'^\d+_|_Courses$', '', folder)
-    return re.sub(r'[^a-z0-9]+', '-', plain.lower()).strip('-'), known.get(s['project']) or dict(en=plain.replace('_', ' '), zh=name)
+    every, folder = projects()['E'], s['project'].split('/')[-1]
+    name = next((p['name'] for p in every if p['id'] == s['project']), folder)
+    plain = lambda f: re.sub(r'^\d+_|_courses?$', '', f, flags=re.I)
+    slug = lambda t: re.sub(r'[^a-z0-9]+', '-', t.lower()).strip('-')
+    first = next((p['id'] for p in every if slug(plain(p['id'].split('/')[-1])) == slug(plain(folder))), s['project'])
+    names = known.get(s['project']) or next((dict(en=c['card']['category_en'], zh=c['card']['category_zh']) for r, c in reversed(products('E'))
+                                             if r['project'] == s['project'] and c['card'].get('category_en') and c['card'].get('category_zh')), None)
+    return slug(plain(folder) if first == s['project'] else folder), names or dict(en=plain(folder).replace('_', ' '), zh=name)
 
 
 def course_data(lang):
@@ -757,14 +762,19 @@ def sync_lists(wait=45):
     if not ready('course') or not keys.bound('github'):
         return None
     with file_lock(EN.parent / 'course.lock', timeout=300):
-        for _ in range(4):
-            try:
-                if not sum(publisher.find_shorts(s['id']) for s, _ in products('E')):
-                    break
-            except Exception:
-                pass
-            time.sleep(wait)
+        wait_shorts(wait)
         return push_courses()
+
+
+def wait_shorts(wait):
+    """YouTube shows the addresses of new Shorts a minute or two after they went out."""
+    for _ in range(4):
+        try:
+            if not sum(publisher.find_shorts(s['id']) for s, _ in products('E')):
+                break
+        except Exception:
+            pass
+        time.sleep(wait)
 
 
 def sync_software():
@@ -795,7 +805,7 @@ def sync_software():
         lock.__exit__(None, None, None)
 
 
-def sync_course():
+def sync_course(wait=45):
     """The daily update of AI Course: the course repository, never inside courses/, and the course list of the website. If one fails the other still goes on."""
     lock = file_lock(EN.parent / 'course.lock', timeout=0.2)
     try:
@@ -817,6 +827,14 @@ def sync_course():
             out['error'] = (str(e) or type(e).__name__)[:400]
         try:
             publisher.need(keys.bound('github'), '网站令牌未绑定，课程页没有更新')
+            fresh = False
+            for s, _ in products('E'):  # what went out at 9:00 is asked for here, so that no window has to be open
+                try:
+                    fresh = bool(publisher.due(s)) and bool(publisher.refresh(s['id'], every=0)) or fresh
+                except Exception:
+                    pass
+            if fresh:
+                wait_shorts(wait)
             r, pub = push_courses(), registry()['publishing']
             out['site'] = dict(r, commit=r['commit'] or (out.get('site') or {}).get('commit'), time=now(), url=pub['site'] + 'course/')
         except Exception as e:

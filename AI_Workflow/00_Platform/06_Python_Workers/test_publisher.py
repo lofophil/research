@@ -14,6 +14,7 @@ class Remote:
     def __init__(self):
         self.log, self.files, self.blobs, self.trees, self.releases, self.posts = [], {}, {}, {}, [], {}
         self.drop, self.account, self.n = None, 'yt-1', 0
+        self.cap, self.texts, self.deny = 10, {}, 0  # posts per day, texts per platform, how often changing them fails
 
     def __call__(self, method, url, body, data, headers):
         self.log.append((method, url, body, headers))
@@ -30,9 +31,19 @@ class Remote:
             if url.endswith('/finalize'):
                 return ok(dict(mediaId=f'upload:m{self.n}'))
             if url.endswith('/posts'):
-                key = headers['Idempotency-Key']
+                key, day = headers['Idempotency-Key'], body['scheduledAt'][:10]
+                if key not in self.posts and sum(p['scheduledAt'][:10] == day for p in self.posts.values()) >= self.cap:
+                    return ok(dict(error=dict(code='daily_cap_reached', message='Daily draft cap reached: 10 drafts per UTC day per profile on this plan.')), 429)
                 self.posts.setdefault(key, dict(body, id=f'p{len(self.posts)}'))
                 return ok(dict(id=self.posts[key]['id'], status='scheduled'))
+            if method == 'PATCH' and 'platformCaptions' in body:
+                self.deny -= 1
+                if self.deny >= 0:
+                    return ok(dict(failed=[{}]))
+                pid = url.rsplit('/', 1)[1]
+                self.texts[pid] = body['platformCaptions']
+                there = next(p['platforms'] for p in self.posts.values() if p['id'] == pid)
+                return ok(dict(id=pid, updated=[dict(platform=k) for k in body['platformCaptions']], skipped=[dict(platform=k, reason='nothing in this edit applies to this platform') for k in there if k not in body['platformCaptions']]))
             return ok(dict(id='x', status='published'))
         if 'upload.example.com' in url:
             assert 'Authorization' not in headers
@@ -229,15 +240,53 @@ class PublisherTest(unittest.TestCase):
         self.assertFalse(self.remote.releases[0]['draft'])
         self.assertEqual(sorted(a['name'] for a in self.remote.releases[0]['assets'])[0], 'App-1.0.0-win-x64.zip')
 
+    def test_the_same_video_is_one_post_and_a_full_day_moves_on(self):
+        rid = self.h2('E')
+        self.approve(rid, **self.social(channels=['x', 'facebook', 'instagram', 'tiktok']))
+        with common.edit_run(rid) as s:  # every platform has its own text; both episodes at the same time
+            for ch, c in s['publish']['channels'].items():
+                for p in c['posts']:
+                    p.update(text=f'{ch} {p["key"]}', when=s['publish']['channels']['x']['posts'][0]['when'])
+            keys_ = [p['key'] for p in c['posts']]
+        first = common.load_run(rid)['publish']['channels']['x']['posts'][0]['when']
+        self.remote.cap, self.remote.deny = 1, 1
+        self.assertEqual(set(publisher.publish_run(rid).values()), {'FAILED', 'SCHEDULED'})  # the platform whose text was the post's own is ready, the others wait for theirs
+        self.assertEqual(set(publisher.publish_run(rid).values()), {'SCHEDULED'})
+        self.assertEqual(len(self.remote.posts), 2)  # nothing twice
+        a, b = self.remote.posts.values()
+        self.assertEqual((len(a['platforms']), a['scheduledAt'], b['scheduledAt'][10:]), (4, first, first[10:]))
+        self.assertEqual((datetime.fromisoformat(b['scheduledAt'][:10]) - datetime.fromisoformat(first[:10])).days, 1)
+        plan = common.load_run(rid)['publish']['channels']
+        for post, key in zip((a, b), keys_):
+            got = {publisher.PLATFORM[ch]: post['caption'] for ch in plan} | self.remote.texts[post['id']]
+            self.assertEqual(got, {publisher.PLATFORM[ch]: f'{ch} {key}' for ch in plan})
+        self.assertEqual({(p['post'], p['when'], p.get('text_due')) for c in plan.values() for p in c['posts']}, {(x['id'], x['scheduledAt'], None) for x in (a, b)})
+        old = publisher.TRANSPORT  # the answer for one platform does not count for the others
+        publisher.TRANSPORT = lambda m, u, *x: (200, json.dumps(dict(kind='scheduled', posts=[dict(platform='twitter', status='success'), dict(platform='tiktok', status='failed', error=dict(message='expired'))])).encode())
+        try:
+            for ch in ('x', 'tiktok', 'facebook'):
+                publisher.look_social(ch, plan[ch])
+        finally:
+            publisher.TRANSPORT = old
+        self.assertEqual((plan['x']['state'], plan['tiktok']['state'], 'expired' in plan['tiktok']['error'], '没有这个平台' in plan['facebook']['error']), ('ONLINE', 'SCHEDULED', True, True))
+
+    def test_one_broken_account_does_not_stop_the_others(self):
+        rid = self.h2('E')
+        self.approve(rid, **self.social())
+        self.remote.account = 'someone-else'
+        states = publisher.publish_run(rid)
+        self.assertEqual((states.pop('youtube'), set(states.values())), ('FAILED', {'SCHEDULED'}))
+        self.assertTrue(all('youtube' not in p['platforms'] for p in self.remote.posts.values()))
+
     def test_course_posts_each_episode_per_platform(self):
         rid = self.h2('E')
         self.approve(rid, **self.social())
         self.assertEqual(set(publisher.publish_run(rid).values()), {'SCHEDULED'})
-        self.assertEqual(len(self.remote.posts), 10)
-        yt = [p for p in self.remote.posts.values() if p['platforms'] == ['youtube']]
+        self.assertEqual(len(self.remote.posts), 4)
+        yt = [p for p in self.remote.posts.values() if 'youtube' in p['platforms']]
         self.assertEqual([p['title'] for p in yt], ['第一集', '第一集'])
         self.assertNotEqual(yt[0]['scheduledAt'], yt[1]['scheduledAt'])
-        self.assertTrue(all(p.get('tiktokPrivacyLevel') == 'SELF_ONLY' for p in self.remote.posts.values() if p['platforms'] == ['tiktok']))
+        self.assertTrue(all(p.get('tiktokPrivacyLevel') == 'SELF_ONLY' for p in self.remote.posts.values() if 'tiktok' in p['platforms']))
 
     def test_unknown_outcome_waits_for_phil_and_never_duplicates(self):
         rid = self.h2('E')
